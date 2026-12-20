@@ -1,0 +1,18 @@
+# Controller data, local configuration and credentials
+*.local.*
+/captures*.json
+/signals*.json
+.env
+.env.*
+
+# Generated builds and recordings
+/.scratch/
+.build/
+build/
+DerivedData/
+*.app/
+*.dSYM/
+MIDIMapper
+*.o
+*.cast
+.DS_Store

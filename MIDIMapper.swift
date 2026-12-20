@@ -1,0 +1,605 @@
+import AppKit
+import CoreMIDI
+
+func hex(_ bytes: [UInt8]) -> String {
+    bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
+}
+
+func signalAddress(_ bytes: [UInt8]) -> [UInt8] {
+    guard bytes.count == 3 else { return bytes }
+    let status = bytes[0], control = bytes[1]
+    // Known continuous controls on the S2. Relative encoders keep their full bytes.
+    let continuous = ([0xB5, 0xB6].contains(status) && (1...6).contains(control))
+        || (status == 0xB7 && [1, 7].contains(control))
+        || ([0xB1, 0xB3].contains(status) && control == 42)
+    return continuous ? Array(bytes.prefix(2)) : bytes
+}
+
+struct SignalRow {
+    let address: [UInt8]
+    var count: Int
+    var minimum: UInt8
+    var maximum: UInt8
+    var key: String { hex(address) }
+    var display: String {
+        guard address.count == 2, address[0] & 0xF0 == 0xB0 else { return key }
+        return key + (minimum == maximum
+            ? String(format: " %02X", minimum)
+            : String(format: " %02X–%02X", minimum, maximum))
+    }
+}
+
+struct SavedSignal: Codable, Equatable {
+    let bytes: [UInt8]
+    let label: String
+}
+
+private struct LegacyCapture: Decodable {
+    let name: String
+    let events: [LegacyEvent]?
+    let signals: [SavedSignal]?
+}
+
+private struct LegacyEvent: Decodable {
+    let bytes: [UInt8]
+}
+
+struct SignalMap {
+    private(set) var signals: [SavedSignal] = []
+
+    mutating func merge(_ additions: [SavedSignal]) -> [String] {
+        var labels = Dictionary(uniqueKeysWithValues: signals.map { ($0.bytes, $0.label) })
+        var conflicts: [String] = []
+        for signal in additions {
+            let label = signal.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !signal.bytes.isEmpty, !label.isEmpty else { continue }
+            let address = signalAddress(signal.bytes)
+            if let existing = labels[address] {
+                if existing != label {
+                    let conflict = "\(hex(address)) is already labeled “\(existing)”. New label: “\(label)”"
+                    if !conflicts.contains(conflict) { conflicts.append(conflict) }
+                }
+            } else {
+                labels[address] = label
+                signals.append(SavedSignal(bytes: address, label: label))
+            }
+        }
+        signals.sort { $0.bytes.lexicographicallyPrecedes($1.bytes) }
+        return conflicts
+    }
+
+    static func load(from file: URL, legacy: URL) throws -> (SignalMap, [String]) {
+        let decoder = JSONDecoder()
+        var map = SignalMap()
+        if FileManager.default.fileExists(atPath: file.path) {
+            let signals = try decoder.decode([SavedSignal].self, from: Data(contentsOf: file))
+            let conflicts = map.merge(signals)
+            return (map, conflicts)
+        }
+        guard FileManager.default.fileExists(atPath: legacy.path) else { return (map, []) }
+        let captures = try decoder.decode([LegacyCapture].self, from: Data(contentsOf: legacy))
+        let conflicts = map.merge(captures.flatMap { capture -> [SavedSignal] in
+            if let signals = capture.signals { return signals }
+            // An older capture has only a title. Use it if it identifies exactly one command.
+            let addresses = Set((capture.events ?? []).map { signalAddress($0.bytes) })
+            guard addresses.count == 1, let address = addresses.first else { return [] }
+            return [SavedSignal(bytes: address, label: capture.name)]
+        })
+        try map.write(to: file)
+        return (map, conflicts)
+    }
+
+    func write(to file: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(signals).write(to: file, options: .atomic)
+    }
+}
+
+final class Recorder {
+    private(set) var started: Date?
+    private(set) var rows: [SignalRow] = []
+    private(set) var count = 0
+    private var positions: [[UInt8]: Int] = [:]
+    private var clearedAt = Date.distantPast
+
+    func resume() { started = Date() }
+    func end() { started = nil }
+    func clear() {
+        clearedAt = Date()
+        rows.removeAll()
+        positions.removeAll()
+        count = 0
+    }
+
+    func receive(_ bytes: [UInt8], at now: Date) {
+        guard let started, now >= started, now >= clearedAt, let value = bytes.last,
+              bytes != [0xF8], bytes != [0xFE] else { return }
+        let address = signalAddress(bytes)
+        count += 1
+        if let index = positions[address] {
+            rows[index].count += 1
+            rows[index].minimum = min(rows[index].minimum, value)
+            rows[index].maximum = max(rows[index].maximum, value)
+        } else {
+            positions[address] = rows.count
+            rows.append(SignalRow(address: address, count: 1, minimum: value, maximum: value))
+        }
+    }
+}
+func deviceName(_ source: MIDIEndpointRef) -> String {
+    var name: Unmanaged<CFString>?
+    return MIDIObjectGetStringProperty(source, kMIDIPropertyDisplayName, &name) == noErr
+        ? (name?.takeRetainedValue() as String? ?? "") : ""
+}
+func traktorSources() -> [MIDIEndpointRef] {
+    (0..<MIDIGetNumberOfSources()).map(MIDIGetSource).filter { deviceName($0).localizedCaseInsensitiveContains("Traktor Kontrol S2") }
+}
+final class FlippedDocument: NSView {
+    override var isFlipped: Bool { true }
+}
+final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let recorder = Recorder()
+    var client: MIDIClientRef = 0
+    var port: MIDIPortRef = 0
+    var source: MIDIEndpointRef = 0
+    var midiError: OSStatus = 0
+    var spaceHeld = false
+    var monitor: Any?
+    var refresh: Timer?
+    var map = SignalMap()
+    var fileError = false
+    var conflicts: [String] = []
+    var renderedCount = -1
+    let win = NSWindow(contentRect: NSRect(x:0,y:0,width:650,height:510), styleMask:[.titled,.closable,.miniaturizable,.resizable], backing:.buffered,defer:false)
+    let status = NSTextField(labelWithString: "")
+    let note = NSTextField(wrappingLabelWithString: "Ready to record")
+    let signalList = NSStackView()
+    let savedList = NSStackView()
+    let recordList = NSStackView()
+    let signalScroll = NSScrollView()
+    let signalDocument = FlippedDocument(frame:NSRect(x:0,y:0,width:650,height:160))
+    var labelFields: [String:NSTextField] = [:]
+    var rowDisplays: [String:(NSTextField,NSTextField)] = [:]
+    let emptySignals: NSTextField = {
+        let field = NSTextField(labelWithString:"Record MIDI to see signals, counts, and labels here.")
+        field.textColor = .secondaryLabelColor
+        return field
+    }()
+    let record = NSButton(title:"Start Recording", target:nil, action:nil)
+    let save = NSButton(title:"Save Signals", target:nil, action:nil)
+    let clear = NSButton(title:"Clear Current Recording", target:nil, action:nil)
+    let history = NSTextField(wrappingLabelWithString: "")
+    let file: URL
+    let legacyFile: URL
+
+    init(directory: URL = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()) {
+        file = directory.appendingPathComponent("signals.local.json")
+        legacyFile = directory.appendingPathComponent("captures.local.json")
+        super.init()
+    }
+
+    func loadSaved() {
+        do {
+            (map, conflicts) = try SignalMap.load(from: file, legacy: legacyFile)
+        } catch {
+            fileError = true
+            note.stringValue = "Could not load the signal map. \(error.localizedDescription)"
+        }
+        renderSaved()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let title = NSTextField(labelWithString: "Traktor MIDI Mapper")
+        title.font = .systemFont(ofSize: 23, weight: .semibold)
+        let instructions = NSTextField(wrappingLabelWithString: "Hold Space or click Start Recording. Use one control on the Traktor, then release Space or click Stop Recording. Label the signals you want to keep and click Save Signals.")
+        status.font = .systemFont(ofSize: 13, weight: .medium)
+        let scroll = signalScroll
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let document = signalDocument
+        scroll.documentView = document
+        let draftHeading = NSTextField(labelWithString:"Current Recording")
+        draftHeading.font = .systemFont(ofSize:13,weight:.semibold)
+        let savedHeading = NSTextField(labelWithString:"Saved Signals")
+        savedHeading.font = .systemFont(ofSize:13,weight:.semibold)
+        document.addSubview(recordList)
+        recordList.translatesAutoresizingMaskIntoConstraints = false
+        for list in [recordList,signalList,savedList] {
+            list.orientation = .vertical
+            list.alignment = .leading
+            list.spacing = 7
+        }
+        recordList.spacing = 11
+        for view in [draftHeading,signalList,NSBox(),savedHeading,savedList] {
+            if let divider = view as? NSBox { divider.boxType = .separator }
+            recordList.addArrangedSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            recordList.leadingAnchor.constraint(equalTo:document.leadingAnchor,constant:12),
+            recordList.trailingAnchor.constraint(equalTo:document.trailingAnchor,constant:-12),
+            recordList.topAnchor.constraint(equalTo:document.topAnchor,constant:9),
+            signalList.widthAnchor.constraint(equalTo:recordList.widthAnchor),
+            savedList.widthAnchor.constraint(equalTo:recordList.widthAnchor)
+        ])
+        loadSaved()
+        record.target = self; record.action = #selector(toggle)
+        save.target = self; save.action = #selector(saveSignals)
+        clear.target = self; clear.action = #selector(clearCurrentRecording)
+        clear.isEnabled = false
+        let reveal = NSButton(title:"Show JSON",target:self,action:#selector(showFile))
+        let buttons = NSStackView(views:[record,save,clear,reveal])
+        buttons.spacing = 12
+        history.textColor = .secondaryLabelColor
+        let box = NSStackView(views:[title,status,instructions,buttons,note,scroll,history])
+        box.orientation = .vertical; box.alignment = .leading; box.spacing = 10
+        let view = NSView(frame:NSRect(x:0,y:0,width:760,height:570))
+        view.addSubview(box)
+        box.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            box.leadingAnchor.constraint(equalTo:view.leadingAnchor,constant:20),
+            box.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-20),
+            box.topAnchor.constraint(equalTo:view.topAnchor,constant:18),
+            box.bottomAnchor.constraint(equalTo:view.bottomAnchor,constant:-18),
+            scroll.widthAnchor.constraint(equalTo:box.widthAnchor),
+            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant:150),
+            instructions.widthAnchor.constraint(equalTo:box.widthAnchor),
+            history.widthAnchor.constraint(equalTo:box.widthAnchor),
+            note.widthAnchor.constraint(equalTo:box.widthAnchor)
+        ])
+        win.contentView = view; win.title = "Traktor MIDI Mapper"; win.delegate = self
+        win.contentMinSize = NSSize(width:560,height:410)
+        win.collectionBehavior.insert(.fullScreenPrimary)
+        win.setContentSize(NSSize(width:760,height:570))
+        view.layoutSubtreeIfNeeded()
+        resizeDocument()
+        win.center(); win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+        win.makeFirstResponder(nil)
+        monitor = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.keyUp]) { [weak self] event in
+            guard let self, event.window === self.win, event.keyCode == 49 else { return event }
+            if event.type == .keyUp, self.spaceHeld {
+                self.spaceHeld = false; self.finish(); return nil
+            }
+            if event.type == .keyDown, !(self.win.firstResponder is NSTextView), !event.modifierFlags.contains(.command) {
+                if !event.isARepeat, self.recorder.started == nil {
+                    self.spaceHeld = self.begin()
+                }
+                return nil
+            }
+            return event
+        }
+        midiError = MIDIClientCreateWithBlock("Traktor MIDI Mapper" as CFString, &client) { _ in }
+        if midiError == noErr {
+            midiError = MIDIInputPortCreateWithBlock(client, "Traktor input" as CFString, &port) { [weak self] list,_ in
+                let receivedAt = Date()
+                let offset = MemoryLayout<MIDIPacketList>.offset(of: \MIDIPacketList.packet) ?? 4
+                var packet = UnsafeRawPointer(list).advanced(by: offset).assumingMemoryBound(to: MIDIPacket.self)
+                var batch = [[UInt8]]()
+                for _ in 0..<list.pointee.numPackets {
+                    let p = packet.pointee
+                    batch.append(withUnsafeBytes(of: p.data) { Array($0.prefix(Int(p.length))) })
+                    packet = UnsafePointer(MIDIPacketNext(packet))
+                }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.receive(batch, at: receivedAt)
+                }
+            }
+        }
+        tick()
+        refresh = Timer.scheduledTimer(withTimeInterval:0.16,repeats:true) { [weak self] _ in self?.tick() }
+    }
+    func tick() {
+        let available = midiError == noErr ? traktorSources().first ?? 0 : 0
+        if available != source {
+            if recorder.started != nil { finish() }
+            if source != 0 { MIDIPortDisconnectSource(port,source) }
+            source = available
+            if source != 0, MIDIPortConnectSource(port,source,nil) != noErr { source = 0 }
+        }
+        status.stringValue = midiError != noErr ? "CoreMIDI error \(midiError)" :
+            source == 0 ? "Traktor not found. Hold the left FLX button while connecting it." : "Connected: \(deviceName(source))"
+        updateDraft()
+        record.isEnabled = source != 0 || recorder.started != nil
+        save.isEnabled = recorder.started == nil && recorder.count > 0 && !fileError
+    }
+
+    func receive(_ batch: [[UInt8]], at time: Date) {
+        for bytes in batch { recorder.receive(bytes, at: time) }
+        updateDraft()
+    }
+
+    func updateDraft() {
+        guard renderedCount != recorder.count else { return }
+        renderedCount = recorder.count
+        clear.isEnabled = recorder.count > 0
+        renderSignals()
+        if recorder.started != nil {
+            note.stringValue = "Recording: \(recorder.count) events • \(recorder.rows.count) signals"
+        }
+    }
+
+    func resizeDocument() {
+        let width = max(signalScroll.contentSize.width,1)
+        signalDocument.setFrameSize(NSSize(width:width,height:max(signalDocument.frame.height,1)))
+        signalDocument.layoutSubtreeIfNeeded()
+        let height = max(signalScroll.contentSize.height, recordList.fittingSize.height + 18)
+        signalDocument.setFrameSize(NSSize(width:width,height:height))
+    }
+    func windowDidResize(_ notification: Notification) { resizeDocument() }
+    func renderSaved() {
+        for item in savedList.arrangedSubviews { savedList.removeArrangedSubview(item); item.removeFromSuperview() }
+        for signal in map.signals {
+            let line = NSTextField(labelWithString: "\(hex(signal.bytes)) → \(signal.label)")
+            line.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+            line.isSelectable = true
+            line.toolTip = line.stringValue
+            savedList.addArrangedSubview(line)
+        }
+        let count = "Signals saved: \(map.signals.count)"
+        history.stringValue = ([count] + conflicts).joined(separator: "\n")
+        resizeDocument()
+    }
+    func renderSignals() {
+        let rows = recorder.rows
+        if rows.isEmpty {
+            if emptySignals.superview == nil {
+                for item in signalList.arrangedSubviews { signalList.removeArrangedSubview(item); item.removeFromSuperview() }
+                rowDisplays.removeAll()
+                labelFields.removeAll()
+                signalList.addArrangedSubview(emptySignals)
+                resizeDocument()
+            }
+            return
+        }
+        if emptySignals.superview != nil {
+            signalList.removeArrangedSubview(emptySignals)
+            emptySignals.removeFromSuperview()
+        }
+        var added = false
+        for row in rows {
+            if let (bytes,count) = rowDisplays[row.key] {
+                if bytes.stringValue != row.display { bytes.stringValue = row.display; bytes.toolTip = row.display }
+                if count.stringValue != "×"+String(row.count) { count.stringValue = "×"+String(row.count) }
+                continue
+            }
+            added = true
+            let bytes = NSTextField(labelWithString:row.display)
+            bytes.font = .monospacedSystemFont(ofSize:13,weight:.medium)
+            bytes.lineBreakMode = .byTruncatingTail
+            bytes.toolTip = row.display
+            bytes.widthAnchor.constraint(equalToConstant:135).isActive = true
+            let count = NSTextField(labelWithString:"×"+String(row.count))
+            count.font = .monospacedDigitSystemFont(ofSize:13,weight:.regular)
+            count.widthAnchor.constraint(equalToConstant:62).isActive = true
+            let field = NSTextField(string:"")
+            field.placeholderString = "Signal label"
+            let line = NSStackView(views:[bytes,count,field])
+            line.spacing = 9
+            signalList.addArrangedSubview(line)
+            line.widthAnchor.constraint(equalTo:signalList.widthAnchor).isActive = true
+            rowDisplays[row.key] = (bytes,count)
+            labelFields[row.key] = field
+        }
+        if added { resizeDocument() }
+    }
+    func begin() -> Bool {
+        guard source != 0 else { return false }
+        recorder.resume()
+        record.title = "Stop Recording"
+        renderedCount = -1
+        tick()
+        return true
+    }
+    func finish() {
+        guard recorder.started != nil else { return }
+        recorder.end()
+        updateDraft()
+        record.title = recorder.count == 0 ? "Start Recording" : "Resume Recording"
+        note.stringValue = recorder.count == 0
+            ? "No MIDI signals captured. Try again."
+            : "Events captured: \(recorder.count). Label the signals you want to keep."
+        save.isEnabled = recorder.count > 0 && !fileError
+    }
+    @objc func toggle() {
+        if recorder.started == nil { _ = begin() } else { spaceHeld = false; finish() }
+    }
+    @objc func clearCurrentRecording() {
+        guard recorder.count > 0 else { return }
+        win.makeFirstResponder(nil)
+        recorder.clear()
+        if recorder.started == nil {
+            record.title = "Start Recording"
+            note.stringValue = "Ready to record"
+        }
+        save.isEnabled = false
+        updateDraft()
+    }
+    @objc func saveSignals() {
+        guard !fileError, recorder.started == nil, recorder.count > 0 else { return }
+        win.makeFirstResponder(nil)
+        let signals = recorder.rows.compactMap { row -> SavedSignal? in
+            let label = labelFields[row.key]?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return label.isEmpty ? nil : SavedSignal(bytes: row.address, label: label)
+        }
+        guard !signals.isEmpty else {
+            note.stringValue = "Label at least one signal."
+            return
+        }
+        var next = map
+        let newConflicts = next.merge(signals)
+        if !newConflicts.isEmpty {
+            note.stringValue = newConflicts.joined(separator: "\n")
+            return
+        }
+        do {
+            try next.write(to: file)
+            map = next
+            recorder.clear()
+            record.title = "Start Recording"
+            renderSaved()
+            note.stringValue = "Signal map saved."
+            tick()
+        } catch {
+            note.stringValue = "Could not save the signal map. \(error.localizedDescription)"
+        }
+    }
+    @objc func showFile() {
+        if FileManager.default.fileExists(atPath:file.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+        } else {
+            note.stringValue = "Save a signal to create the JSON file."
+        }
+    }
+    func windowDidResignKey(_ notification: Notification) {
+        spaceHeld = false
+        finish()
+    }
+    func windowShouldClose(_ sender:NSWindow) -> Bool {
+        finish()
+        return true
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { true }
+}
+if CommandLine.arguments.contains("--self-test") {
+    _ = NSApplication.shared
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let mapper = Mapper(directory: directory)
+    let press: [UInt8] = [0x91, 3, 127]
+    let release: [UInt8] = [0x91, 3, 0]
+    let legacyData: Data
+    if let index = CommandLine.arguments.firstIndex(of: "--self-test"),
+       CommandLine.arguments.indices.contains(index + 1) {
+        legacyData = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+    } else {
+        legacyData = Data("""
+        [{"name":"Pad","signals":[{"bytes":[145,3,127],"label":"Pad down"},
+        {"bytes":[145,3,0],"label":"Pad up"},{"bytes":[145,4,0],"label":""}]}]
+        """.utf8)
+    }
+    try legacyData.write(to: mapper.legacyFile)
+    mapper.loadSaved()
+    let migrated = mapper.map.signals
+    precondition(!mapper.fileError && !migrated.isEmpty)
+    precondition(mapper.savedList.arrangedSubviews.count == migrated.count)
+    precondition((mapper.savedList.arrangedSubviews.first as? NSTextField)?.stringValue
+        == "\(hex(migrated[0].bytes)) → \(migrated[0].label)")
+    precondition(mapper.history.stringValue.hasPrefix("Signals saved: \(migrated.count)"))
+    let disk = try Data(contentsOf: mapper.file)
+    mapper.loadSaved()
+    precondition(mapper.map.signals == migrated)
+    let reloaded = try Data(contentsOf: mapper.file)
+    precondition(reloaded == disk)
+    print("Startup map, migrated \(migrated.count) signals:")
+    for signal in migrated { print("\(hex(signal.bytes)) → \(signal.label)") }
+    for conflict in mapper.conflicts { print(conflict) }
+
+    mapper.receive([press], at: Date())
+    precondition(mapper.recorder.count == 0 && !mapper.clear.isEnabled)
+    mapper.recorder.resume()
+    mapper.receive([[0xF8], press], at: Date())
+    let field = mapper.labelFields[hex(press)]!
+    field.stringValue = migrated.first { $0.bytes == press }?.label ?? "Pad down"
+    mapper.receive([press], at: Date())
+    precondition(mapper.rowDisplays[hex(press)]?.1.stringValue == "×2")
+    precondition(mapper.labelFields[hex(release)] == nil)
+    mapper.receive([release, [0xB5, 5, 0], [0xB5, 5, 127], [0xFE]], at: Date())
+    precondition(mapper.labelFields[hex(release)] != nil)
+    precondition(mapper.rowDisplays["B5 05"]?.0.stringValue == "B5 05 00–7F")
+    mapper.labelFields["B5 05"]?.stringValue = "Filter"
+    mapper.finish()
+    mapper.recorder.resume()
+    mapper.receive([press], at: Date())
+    precondition(mapper.labelFields[hex(press)] === field && !field.stringValue.isEmpty)
+    precondition(mapper.rowDisplays[hex(press)]?.1.stringValue == "×3")
+    mapper.finish()
+    let label = field.stringValue
+    field.stringValue = "Conflicting label"
+    mapper.saveSignals()
+    if migrated.contains(where: { $0.bytes == press }) {
+        precondition(mapper.note.stringValue.contains(label))
+        let unchanged = try Data(contentsOf: mapper.file)
+        precondition(unchanged == disk && mapper.labelFields[hex(press)] === field)
+        field.stringValue = label
+        mapper.saveSignals()
+    }
+    let saved = try Data(contentsOf: mapper.file)
+    let objects = try JSONSerialization.jsonObject(with: saved) as! [[String: Any]]
+    let signals = try JSONDecoder().decode([SavedSignal].self, from: saved)
+    precondition(objects.allSatisfy { Set($0.keys) == ["bytes", "label"] })
+    precondition(Set(signals.map(\.bytes)).count == signals.count)
+    precondition(signals.contains(SavedSignal(bytes: [0xB5, 5], label: "Filter")))
+    precondition(signals.filter { $0.bytes == release } == migrated.filter { $0.bytes == release })
+    precondition(mapper.savedList.arrangedSubviews.count == signals.count)
+    precondition(mapper.recorder.count == 0)
+    let backup = try Data(contentsOf: mapper.legacyFile)
+    precondition(backup == legacyData)
+
+    mapper.recorder.resume()
+    let started = mapper.recorder.started
+    let receivedAt = Date()
+    mapper.receive([press, press], at: receivedAt)
+    let draftField = mapper.labelFields[hex(press)]!
+    draftField.stringValue = "Discard this label"
+    precondition(mapper.clear.isEnabled)
+    mapper.clearCurrentRecording()
+    precondition(mapper.recorder.started == started && !mapper.clear.isEnabled)
+    precondition(mapper.recorder.rows.isEmpty && mapper.recorder.count == 0)
+    precondition(mapper.labelFields.isEmpty && mapper.rowDisplays.isEmpty)
+    precondition(mapper.signalList.arrangedSubviews == [mapper.emptySignals])
+    mapper.receive([press], at: receivedAt)
+    precondition(mapper.recorder.count == 0)
+    mapper.receive([press], at: Date())
+    precondition(mapper.recorder.count == 1 && mapper.clear.isEnabled)
+    precondition(mapper.rowDisplays[hex(press)]?.1.stringValue == "×1")
+    precondition(mapper.labelFields[hex(press)]?.stringValue == "")
+    mapper.finish()
+    mapper.clearCurrentRecording()
+    precondition(mapper.recorder.started == nil && !mapper.clear.isEnabled && !mapper.save.isEnabled)
+    precondition(mapper.record.title == "Start Recording")
+    precondition(mapper.map.signals == signals && mapper.savedList.arrangedSubviews.count == signals.count)
+    let afterClear = try Data(contentsOf: mapper.file)
+    precondition(afterClear == saved)
+
+    let conflictDir = directory.appendingPathComponent("conflict")
+    try FileManager.default.createDirectory(at: conflictDir, withIntermediateDirectories: false)
+    let conflictMapper = Mapper(directory: conflictDir)
+    try Data("""
+    [{"name":"Capture","signals":[{"bytes":[145,3,127],"label":"First"},
+      {"bytes":[145,3,127],"label":"Second"},{"bytes":[145,3,0],"label":" "}]}]
+    """.utf8).write(to: conflictMapper.legacyFile)
+    conflictMapper.loadSaved()
+    precondition(conflictMapper.map.signals == [SavedSignal(bytes: press, label: "First")])
+    precondition(conflictMapper.history.stringValue.contains("“First”. New label: “Second”"))
+    print("Migration, conflict reporting, save/merge, live editable rows and clearing OK.")
+} else {
+    let app = NSApplication.shared
+    let delegate = Mapper()
+    app.setActivationPolicy(.regular)
+    app.delegate = delegate
+    let menu = NSMenu()
+    let item = NSMenuItem()
+    menu.addItem(item)
+    let appMenu = NSMenu()
+    appMenu.addItem(withTitle:"Quit MIDI Mapper",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+    item.submenu = appMenu
+    let editItem = NSMenuItem()
+    let editMenu = NSMenu(title:"Edit")
+    editMenu.addItem(withTitle:"Cut",action:NSSelectorFromString("cut:"),keyEquivalent:"x")
+    editMenu.addItem(withTitle:"Copy",action:NSSelectorFromString("copy:"),keyEquivalent:"c")
+    editMenu.addItem(withTitle:"Paste",action:NSSelectorFromString("paste:"),keyEquivalent:"v")
+    editMenu.addItem(withTitle:"Select All",action:NSSelectorFromString("selectAll:"),keyEquivalent:"a")
+    editItem.submenu = editMenu
+    menu.addItem(editItem)
+    let viewItem = NSMenuItem()
+    let viewMenu = NSMenu(title:"View")
+    let fullScreen = viewMenu.addItem(withTitle:"Enter Full Screen",action:#selector(NSWindow.toggleFullScreen(_:)),keyEquivalent:"f")
+    fullScreen.keyEquivalentModifierMask = [.control,.command]
+    viewItem.submenu = viewMenu
+    menu.addItem(viewItem)
+    app.mainMenu = menu
+    app.run()
+}

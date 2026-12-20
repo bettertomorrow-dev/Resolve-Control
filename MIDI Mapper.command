@@ -1,0 +1,27 @@
+#!/bin/zsh
+set -eu
+if [[ "${1:-}" == "--self-test" && -n "${2:-}" ]]; then
+  set -- "$1" "${2:A}"
+fi
+cd -- "${0:A:h}"
+app="$PWD/.scratch/MIDI Mapper.app"
+exe="$app/Contents/MacOS/MIDIMapper"
+mkdir -p "$app/Contents/MacOS"
+if [[ ! -x "$exe" || MIDIMapper.swift -nt "$exe" ]]; then
+  /usr/bin/swiftc -swift-version 5 MIDIMapper.swift -o "$exe"
+fi
+cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>MIDIMapper</string>
+<key>CFBundleIdentifier</key><string>dev.alex.resolve-midi.mapper</string>
+<key>CFBundleName</key><string>MIDI Mapper</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PLIST
+if [[ "${1:-}" == "--self-test" ]]; then
+  "$exe" "$@"
+else
+  /usr/bin/open "$app"
+fi
