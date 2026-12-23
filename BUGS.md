@@ -1,4 +1,4 @@
-# Баги Resolve MIDI
+# Баги Resolve Control
 
 ## MIDI Mapper: ⌘C и ⌘V в подписи сигнала
 

@@ -1,6 +1,8 @@
-# Resolve MIDI
+# Resolve Control
 
-**Highly experimental.** A macOS prototype for using a Traktor Kontrol S2 Mk3 to edit in DaVinci Resolve Free.
+Resolve Control is an experimental macOS project for controlling DaVinci Resolve with external devices. It currently supports MIDI, with a demonstrated setup using the Traktor Kontrol S2 Mk3.
+
+Gamepad support and a possible Salai integration are ideas for future exploration.
 
 The demonstrated setup uses the S2 Mk3 in MIDI mode. MIDI Mapper records its events through CoreMIDI. Hammerspoon listens to the same MIDI source independently and sends shortcuts to the active Resolve app. The Mapper window can be closed while editing.
 
@@ -15,7 +17,7 @@ The demonstrated setup uses the S2 Mk3 in MIDI mode. MIDI Mapper records its eve
 1. Open a terminal in the project folder. Run `./"MIDI Mapper.command" --self-test` to build and check Mapper without opening its window.
 2. Hold the **left FLX** button while reconnecting the S2 Mk3 over USB. Look for a brief green flash on the pads. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
 3. Run `./"MIDI Mapper.command"` to open Mapper. Choose **Start Recording**, operate one control, then stop. Label the events and choose **Save Signals** if you want to keep them locally. Some continuous controls appear as a range.
-4. Open **Console** from Hammerspoon's menu when no other Resolve MIDI session is active. Run these lines separately. Substitute the absolute path to the Lua file. This leaves your existing `init.lua` intact.
+4. Open **Console** from Hammerspoon's menu when no other MIDI bridge session is active. Run these lines separately. Substitute the absolute path to the Lua file. This leaves your existing `init.lua` intact.
 
    ```lua
    resolveMidiTrial = dofile("/absolute/path/to/resolve-midi/resolve-midi.lua")

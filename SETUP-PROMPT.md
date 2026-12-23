@@ -3,7 +3,7 @@
 Open this project in your coding assistant and paste the block below.
 
 ```text
-Help me connect my MIDI controller to Resolve MIDI on this Mac.
+Help me connect my MIDI controller to Resolve Control on this Mac.
 
 Read README.md, mapping.example.lua and resolve-midi.lua first. Check my controller model and MIDI mode instructions. Keep changes inside this checkout. Preserve existing Hammerspoon and Resolve settings, and do not reload or restart either app. Never send keys to a working timeline. Keep all mappings, captures, signal labels and machine-specific paths local. Do not publish or commit them.
 
