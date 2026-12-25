@@ -155,8 +155,16 @@ fi
 stage=
 lock=
 backup=
+updater_backup=
 live_app=
 cleanup() {
+  if [[ -n "$backup" || -n "$updater_backup" ]] &&
+     [[ "$(git -C "$source_dir" rev-parse HEAD 2>/dev/null)" == "$target" ]]; then
+    backup= updater_backup=
+  fi
+  if [[ -n "$updater_backup" && -e "$updater_backup" ]]; then
+    mv -f -- "$updater_backup" "$root/update.sh" || return
+  fi
   if [[ -n "$backup" && -e "$backup" ]]; then
     if [[ -e "$live_app" ]]; then mv "$live_app" "$stage/rejected.app" || return; fi
     mv "$backup" "$live_app" || return
@@ -194,15 +202,25 @@ if [[ "$mode" == update.sh ]]; then
   git clone --quiet --no-checkout -- "$source_dir" "$stage/source"
   git -C "$stage/source" fetch --quiet "$source_dir" "$target"
   git -C "$stage/source" checkout --quiet --detach "$target"
+  target_installer="$stage/source/install.sh"
+  [[ -f "$target_installer" && ! -L "$target_installer" ]] ||
+    die 'The selected revision does not contain an installer file.'
+  cp -- "$target_installer" "$stage/new-updater" &&
+    chmod +x "$stage/new-updater" &&
+    /bin/zsh -n "$stage/new-updater" ||
+    die 'The selected revision has an invalid updater.'
   build "$stage/source" "$stage/new.app" || die 'Mapper build or self-test failed.'
   [[ "$(git -C "$source_dir" rev-parse HEAD)" == "$current" &&
      -z "$(git -C "$source_dir" status --porcelain --untracked-files=all)" ]] ||
     die 'Source changed during the build. Rerun the updater.'
-  mv "$live_app" "$stage/previous.app"
+  cp -p -- "$root/update.sh" "$stage/previous-updater" || die 'Could not back up the updater.'
   backup="$stage/previous.app"
-  mv "$stage/new.app" "$live_app"
+  mv "$live_app" "$backup" || die 'Could not back up the app.'
+  mv "$stage/new.app" "$live_app" || die 'Could not replace the app.'
+  updater_backup="$stage/previous-updater"
+  mv -f -- "$stage/new-updater" "$root/update.sh" || die 'Could not replace the updater.'
   git -C "$source_dir" merge --ff-only --no-overwrite-ignore "$target" || die 'Could not update the source checkout.'
-  backup=
+  backup= updater_backup=
   print "Updated to $target."
   /usr/bin/open -n "$live_app" ||
     print -ru2 -- "Update installed. Open $live_app manually to launch it."
