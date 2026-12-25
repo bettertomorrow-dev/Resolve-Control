@@ -100,10 +100,10 @@ Use the CLI for updates. This build has no updater menu.
 1. Install Xcode Command Line Tools if `swiftc` is unavailable.
 2. Connect your MIDI controller. For the Traktor S2 Mk3, hold **left FLX** while connecting USB and look for the green pad flash. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
 3. Open the installed **MIDI Mapper.app**. For development, run `./"MIDI Mapper.command"` in the checkout.
-1. Choose your input under **Choose MIDI Device**. Click **Learn**, press a pad, then click **Save Control**. You can enter a name or keep the suggested name.
-2. In **Mappings**, click **Capture Shortcut**, press the keyboard shortcut, then click **Save Mapping**. Press the controller pad again with Mapper focused to check the preview.
-3. On a copied Resolve timeline, close any active Hammerspoon MIDI bridge. In Mapper, click **Enable Resolve Bridge…** and confirm. If macOS asks for Accessibility access, grant it to **MIDI Mapper** and enable the bridge again.
-4. Bring Resolve to the foreground and press the pad. Click **Stop Resolve Bridge** or quit Mapper to end the session.
+4. Choose your input under **Choose MIDI Device**. Click **Learn**, press a pad, then click **Save Control**. You can enter a name or keep the suggested name.
+5. In **Mappings**, click **Capture Shortcut**, press the keyboard shortcut, then click **Save Mapping**. Press the controller pad again with Mapper focused to check the preview.
+6. On a copied Resolve timeline, close any active Hammerspoon MIDI bridge. In Mapper, click **Enable Resolve Bridge…** and confirm. If macOS asks for Accessibility access, grant it to **MIDI Mapper** and enable the bridge again.
+7. Bring Resolve to the foreground and press the pad. Click **Stop Resolve Bridge** or quit Mapper to end the session.
 
 Mapper sends shortcuts to the foreground Resolve process. It cannot identify the active panel or timeline. A disconnect stops the bridge and releases held keys. Reconnect the same MIDI endpoint, then enable the bridge again. This build routes one selected input at a time. Mapping files remain separate per input.
 
@@ -124,10 +124,10 @@ mapping in `mappings/`. Pass its absolute path as the second argument to
 
 2. Run `resolveMidiTrial.capture("exact source name")`. Record presses, releases and both jog directions separately. Use these Hammerspoon fields for the mapping. Run `resolveMidiTrial.stop()` when done. [Hammerspoon MIDI API](https://www.hammerspoon.org/docs/hs.midi.html)
 3. If `mapping.local.lua` is absent, create it with `cp -n mapping.example.lua mapping.local.lua`. If it already exists, create a new ignored file such as `mapping.trial.local.lua`. Pass that file's absolute path as the second argument to each `start()` call. Set `device` and add a single PLAY press binding. Leave the other binding lists empty and keep `verified = false`. Use the [setup prompt](SETUP-PROMPT.md) to turn captured events into bindings. Mapper's JSON is a reference for this step.
-4. Run `resolveMidiTrial.start("dry")`. Confirm that pressing PLAY prints one `play` action. Check that release and hold add no actions. Run `resolveMidiTrial.stop()`.
+4. Run `resolveMidiTrial.start("dry", "/absolute/path/to/mapping.local.lua")`. Confirm that pressing PLAY prints one `play` action. Check that release and hold add no actions. Run `resolveMidiTrial.stop()`.
 5. Open Resolve on the **Edit** page with a disposable copy of a timeline. Click the timeline and manually verify the PLAY shortcut there. The bridge checks the active app. It cannot tell which timeline or panel has focus.
 6. Grant **Hammerspoon** access in **System Settings → Privacy & Security → Accessibility** for the live test. Confirm with `hs.accessibilityState(false)` in its console. Capture and dry tests do not require this grant. [Hammerspoon Accessibility API](https://www.hammerspoon.org/docs/hs.html#accessibilityState)
-7. Set `verified = true` for the one-action mapping. In the console run `resolveMidiTrial.start("live")`, then focus the test timeline. Verify PLAY starts and stops playback. Switch away and verify pressing PLAY has no effect on Resolve. Run `resolveMidiTrial.stop()` before returning to real work. Set `verified = false` again before adding controls.
+7. Set `verified = true` for the one-action mapping. In the console run `resolveMidiTrial.start("live", "/absolute/path/to/mapping.local.lua")`, then focus the test timeline. Verify PLAY starts and stops playback. Switch away and verify pressing PLAY has no effect on Resolve. Run `resolveMidiTrial.stop()` before returning to real work. Set `verified = false` again before adding controls.
 
 For later controls, repeat dry and live checks on the copy. Jog should move the playhead by frames. Test split at the playhead and one-frame nudges with a selected clip and room on both sides. Verify all corresponding shortcuts in Resolve's **Keyboard Customization**.
 
