@@ -2,9 +2,13 @@
 
 ![Resolve Control, BYOD setup prototype for DaVinci Resolve. A Traktor Kontrol S2 Mk3 over a Resolve timeline.](docs/assets/resolve-control-header.png)
 
-Resolve Control is an experimental macOS project for controlling DaVinci Resolve with external devices. It currently supports MIDI, with a demonstrated setup using the Traktor Kontrol S2 Mk3.
+We spent so long making the video that we accidentally built version 2 before posting it. The new version is even better: Hammerspoon is no longer required.
 
-The video shows the original Hammerspoon-based prototype. This updated version has a built-in Resolve Bridge, so Hammerspoon is no longer required for the main workflow.
+The video shows the original Hammerspoon prototype. In the app, choose your MIDI
+device, assign a shortcut, and turn on the built-in **Resolve Bridge** when
+you're ready to test in DaVinci Resolve.
+
+Resolve Control is an experimental macOS project for controlling DaVinci Resolve with external devices. It currently supports MIDI, with a demonstrated setup using the Traktor Kontrol S2 Mk3.
 
 Gamepad support and a possible Salai integration are ideas for future exploration.
 
