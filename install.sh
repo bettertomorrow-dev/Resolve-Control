@@ -6,9 +6,39 @@ repo=${RESOLVE_CONTROL_REPO:-https://github.com/bettertomorrow-dev/Resolve-Contr
 ref=main
 dry_run=false
 mode=${0:t}
+check=false
+approved=
+if [[ "$mode" == update.sh && ( "${1:-}" == --check || "${1:-}" == --check-details ) ]]; then
+  root=${0:A:h}
+  source_dir="$root/source"
+  export GIT_TERMINAL_PROMPT=0
+  if (( $# != 1 )) || [[ ! -d "$source_dir/.git" ]] ||
+     ! current=$(git -C "$source_dir" rev-parse --verify HEAD) ||
+     ! remote=$(git -C "$source_dir" ls-remote --exit-code origin refs/heads/main); then
+    print error
+    exit 1
+  fi
+  target=${remote%%$'\t'*}
+  if [[ "$1" == --check-details ]]; then
+    printf '%s %s\n' "$current" "$target"
+  elif [[ "$target" == "$current" ]]; then
+    print latest
+  else
+    print update_available
+  fi
+  exit 0
+fi
 while (( $# )); do
   case "$1" in
     --dry-run) dry_run=true ;;
+    --apply)
+      shift
+      if [[ "$mode" != update.sh || ${1:-} != [[:xdigit:]]## || ${#1} != 40 ]]; then
+        print -u2 'Expected --apply followed by the approved 40-character commit ID.'
+        exit 2
+      fi
+      approved=$1
+      export GIT_TERMINAL_PROMPT=0 ;;
     --commit)
       shift
       if [[ "$mode" == update.sh || ${1:-} != [[:xdigit:]]## ]]; then
@@ -125,7 +155,11 @@ if [[ "$mode" == update.sh ]]; then
   git -C "$source_dir" merge-base --is-ancestor "$current" "$target" ||
     die 'Source has local commits or main was rewritten. Update requires a fast-forward.'
   git -C "$source_dir" log --oneline "$current..$target"
-  confirm 'Build and install this update? [Y/n]' yes || exit 0
+  if [[ -n "$approved" ]]; then
+    [[ "$approved" == "$target" ]] || die 'Stable main changed. Review the new commit before retrying.'
+  else
+    confirm 'Build and install this update? [Y/n]' yes || exit 0
+  fi
   stage=$(mktemp -d "$root/.update.XXXXXXXX")
   git clone --quiet --no-checkout -- "$source_dir" "$stage/source"
   git -C "$stage/source" fetch --quiet "$source_dir" "$target"
@@ -139,7 +173,9 @@ if [[ "$mode" == update.sh ]]; then
   mv "$stage/new.app" "$live_app"
   git -C "$source_dir" merge --ff-only --no-overwrite-ignore "$target"
   backup=
-  print "Updated to $target. Reopen MIDI Mapper to use it."
+  print "Updated to $target."
+  /usr/bin/open -n "$live_app" ||
+    print -u2 'Update installed. Open MIDI Mapper.app manually to launch it.'
   exit 0
 fi
 

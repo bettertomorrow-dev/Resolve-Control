@@ -63,6 +63,30 @@ the backup. Keep the backup until you verify the new installation. For removal,
 stop any bridge session you started and move the installation to Trash. If you
 created a shortcut in `~/Applications`, remove it only after checking its target.
 
+### Update interface for MIDI Mapper
+
+Run `update.sh` by absolute path from the installation root. The current working
+directory can be anywhere. Run checks in the background because Git contacts the
+checkout's origin.
+
+- `update.sh --check` writes exactly one line to stdout. Exit 0 means `latest` or
+  `update_available`. Exit 1 means `error`. Read stderr for Git diagnostics.
+  The check compares the installed checkout's HEAD with remote `main` without
+  fetching or writing installation files. Availability can still depend on a
+  clean checkout and a fast-forward.
+- `update.sh --check-details` writes the installed and remote commit IDs on one
+  line separated by a space. On error it writes `error` and exits 1. Use the
+  two IDs to link to a GitHub comparison before asking for confirmation.
+- After explicit confirmation, run `update.sh --apply <remote-commit>` with
+  the full reviewed commit ID. Launch the updater as an independent process
+  and quit the old Mapper so it cannot write during the update. The updater
+  aborts if remote `main` has moved. It opens the new app after installation.
+  A nonzero exit means the update failed. Show the command output and let the
+  user reopen their existing app. An app launch failure after a successful
+  install is reported on stderr and the new app can be opened manually.
+
+Running `update.sh` without arguments still asks for confirmation in Terminal.
+
 ## Connect Hammerspoon manually
 
 Use the console-only steps below with `source/resolve-midi.lua`. Keep your private
