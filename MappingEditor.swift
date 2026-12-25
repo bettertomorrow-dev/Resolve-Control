@@ -238,6 +238,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                 column.title = title
                 column.width = width
                 column.minWidth = title == "Actions" ? width : 70
+                column.resizingMask = .autoresizingMask
                 if title == "Actions" {
                     column.maxWidth = width
                     column.resizingMask = []
@@ -247,6 +248,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             table.dataSource = self
             table.delegate = self
             table.usesAlternatingRowBackgroundColors = true
+            table.style = .plain
+            table.rowHeight = 20
             table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
             let scroll = NSScrollView()
             scroll.hasVerticalScroller = true
@@ -254,7 +257,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
             return scroll
         }
-        let eventList = table(eventsTable, columns: [("Live MIDI events", 275), ("Gesture", 160)], height: 110)
+        let eventList = table(eventsTable, columns: [("Live MIDI events", 275), ("Gesture", 160)], height: 120)
         let controlList = table(controlsTable, columns: [("Physical controls", 300), ("Gestures", 100)], height: 100)
         eventsTable.allowsMultipleSelection = true
         tab("Controls", [
@@ -275,6 +278,11 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             ("Control / Gesture", 240), ("Shortcut", 100), ("Mapping Label", 110), ("Actions", 128),
         ], height: 140)
         mappingsTable.rowHeight = 24
+        mappingsTable.columnAutoresizingStyle = .noColumnAutoresizing
+        for column in mappingsTable.tableColumns.dropLast() {
+            column.minWidth = 58
+            column.resizingMask = []
+        }
         availableGestures.widthAnchor.constraint(equalToConstant: 230).isActive = true
         addMappingButton.target = self
         addMappingButton.action = #selector(addMapping)
@@ -320,6 +328,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         tabs.heightAnchor.constraint(equalToConstant: 395).isActive = true
         window.contentView = content
         window.contentMinSize = NSSize(width: 480, height: 570)
+        sizeMappingColumns()
         focusObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.bridge.focusChanged() }
@@ -511,6 +520,19 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         }
         renderMappingRows()
         cancelMapping()
+    }
+
+    func windowDidResize(_ notification: Notification) { sizeMappingColumns() }
+
+    private func sizeMappingColumns() {
+        let columns = mappingsTable.tableColumns
+        guard columns.count == 4 else { return }
+        let textWidth = window.contentLayoutRect.width - columns[3].width - 100
+        let shortcutWidth = max(58, floor(textWidth * 0.22))
+        let labelWidth = max(58, floor(textWidth * 0.27))
+        columns[0].width = textWidth - shortcutWidth - labelWidth
+        columns[1].width = shortcutWidth
+        columns[2].width = labelWidth
     }
 
     private func renderMappingRows() {
@@ -981,6 +1003,9 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     func captureTestTabs(to directory: URL) throws {
         guard let content = window.contentView else { return }
+        window.center()
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
         status.stringValue = "Synthetic MIDI"
         devices.addItem(withTitle: "Synthetic MIDI")
         for event: [UInt8] in [[144, 1, 127], [128, 1, 0], [176, 3, 1], [176, 3, 127]] {
@@ -990,14 +1015,17 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             tabs.selectTabViewItem(at: index)
             if index == 1, let mappingIndex = assignedIndices.first { openMapping(at: mappingIndex) }
             content.layoutSubtreeIfNeeded()
-            guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+            window.display()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            let capture = Process()
+            capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            capture.arguments = ["-x", "-o", "-l\(window.windowNumber)",
+                                 directory.appendingPathComponent("\(title).png").path]
+            try capture.run()
+            capture.waitUntilExit()
+            guard capture.terminationStatus == 0 else {
                 throw MappingError(message: "Could not capture \(title).")
             }
-            content.cacheDisplay(in: content.bounds, to: bitmap)
-            guard let png = bitmap.representation(using: .png, properties: [:]) else {
-                throw MappingError(message: "Could not encode \(title).")
-            }
-            try png.write(to: directory.appendingPathComponent("\(title).png"))
         }
     }
 
