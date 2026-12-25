@@ -47,8 +47,9 @@ Quit Resolve Control and run `./update.sh` from the installation folder.
 It shows the available revision and asks before building. Updates leave
 `mappings/` in place. The command-line updater is the current update workflow.
 
-macOS may require Accessibility again after an update because the local
-ad-hoc signature changes. If the permission is stale, select the updated
+macOS may ask for Accessibility again after an update because each build is
+signed locally with an ad-hoc signature. Enable the bridge to show the macOS
+permission prompt. If the permission is stale, select the updated
 bundle at `mappings/.app/Resolve Control.app` inside your installation in
 **System Settings → Privacy & Security → Accessibility**, then enable the
 bridge again.

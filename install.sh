@@ -109,6 +109,15 @@ installed_bundle() {
   print -r -- "$bundle"
 }
 
+require_app_closed() {
+  local processes
+  local executable_dir="${live_app:A}/Contents/MacOS"
+  processes=$(/bin/ps -axww -o comm=) || die 'Could not check whether Resolve Control is open.'
+  if /usr/bin/grep -Fqx -e "$executable_dir/ResolveControl" -e "$executable_dir/MIDIMapper" <<< "$processes"; then
+    die 'Quit the installed Resolve Control app before updating.'
+  fi
+}
+
 offer_shortcut() {
   local applications="$HOME/Applications"
   local shortcut="$applications/$app_name"
@@ -141,7 +150,8 @@ if [[ -n "$ref" && ( ${#ref} != 40 || "$ref" != [[:xdigit:]]## ) ]]; then
   die 'Use a full 40-character commit ID.'
 fi
 if $repair; then
-  [[ -x "$(installed_bundle)/Contents/MacOS/MIDIMapper" ]] ||
+  bundle_dir="$(installed_bundle)/Contents/MacOS"
+  [[ -x "$bundle_dir/ResolveControl" || -x "$bundle_dir/MIDIMapper" ]] ||
     die 'No installed Resolve Control bundle at this destination.'
   if ! $dry_run; then offer_shortcut; fi
   exit 0
@@ -198,6 +208,7 @@ if [[ "$mode" == update.sh ]]; then
   else
     confirm 'Build and install this update? [Y/n]' yes || exit 0
   fi
+  require_app_closed
   stage=$(mktemp -d "$root/.update.XXXXXXXX")
   git clone --quiet --no-checkout -- "$source_dir" "$stage/source"
   git -C "$stage/source" fetch --quiet "$source_dir" "$target"
@@ -213,6 +224,7 @@ if [[ "$mode" == update.sh ]]; then
   [[ "$(git -C "$source_dir" rev-parse HEAD)" == "$current" &&
      -z "$(git -C "$source_dir" status --porcelain --untracked-files=all)" ]] ||
     die 'Source changed during the build. Rerun the updater.'
+  require_app_closed
   cp -p -- "$root/update.sh" "$stage/previous-updater" || die 'Could not back up the updater.'
   backup="$stage/previous.app"
   mv "$live_app" "$backup" || die 'Could not back up the app.'
