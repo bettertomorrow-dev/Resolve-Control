@@ -112,8 +112,8 @@ Use the CLI for updates. This build has no updater menu.
 1. Install Xcode Command Line Tools if `swiftc` is unavailable.
 2. Connect your MIDI controller. For the Traktor S2 Mk3, hold **left FLX** while connecting USB and look for the green pad flash. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
 3. Open the installed **MIDI Mapper.app**. For development, run `./"MIDI Mapper.command"` in the checkout.
-4. Choose your input under **Choose MIDI Device**. Click **Learn**, press a pad, then click **Add Control**. You can enter a name or keep the suggested name.
-5. In **Mappings**, click **Edit** beside a control if its editor is closed. Click **Capture Shortcut** and press the shortcut. Press the controller pad again with Mapper focused to check the preview. Click **Save** to write all changes for that device.
+4. Choose your input under **Choose MIDI Device**. Operate the controller and select its events in **Live MIDI events**. Use Command-click to select multiple rows. Click **Create Control** and enter a name.
+5. In **Mappings**, click **Edit** beside a gesture. Click **Capture Shortcut** and press the shortcut. Operate the controller again with Mapper focused to check the preview. Click **Save** to write all changes for that device.
 6. On a copied Resolve timeline, close any active Hammerspoon MIDI bridge. In Mapper, click **Enable Resolve Bridge…** and confirm. If macOS asks for Accessibility access, grant it to **MIDI Mapper** and enable the bridge again.
 7. Bring Resolve to the foreground and press the pad. Click **Stop Resolve Bridge** or quit Mapper to end the session.
 
@@ -159,13 +159,14 @@ A clean Mac still needs an end-to-end pass through first launch, permissions, re
 
 ## Jog and touch controls
 
-Choose **Note release** before learning a release. For a relative jog, learn
-each direction as a separate exact event. For an absolute jog, learn each
-direction with **Wrapped jog · increasing** or **Wrapped jog · decreasing**.
-Use the same modulus and maximum step for both directions.
+For a relative jog, select both direction events and create one physical
+control. Assign each gesture separately in **Mappings**. For an absolute jog,
+select one event and create each direction with **Wrapped jog · increasing**
+or **Wrapped jog · decreasing**. Use the same modulus and maximum step for both.
 
-For the right jog, learn its note press as **Note touch · hold K**. Learn both
-relative directions with that control selected under **Rotation condition**.
+For the right jog, select the matching note press and release and choose
+**Note touch · hold K** before creating its touch control. Select that control
+under **Rotation condition** when creating the relative directions.
 Assign each direction in **Mappings**. Touch-up, focus loss, disconnect and Stop
 release K. Returning to Resolve after focus loss requires a fresh touch-down.
 
@@ -185,7 +186,8 @@ to the launcher or app to choose a different dev directory. Each `device-<uid>.j
 Mapper stores both UID and display name and checks both before editing.
 An installed app writes to the root’s `mappings/` directory.
 
-A device file has `version`, `uid`, `device` and `controls`. Each control has a
+A device file has `version`, `uid`, `device` and `controls`. An optional
+`physicalControl` name groups gestures in the editor. Each gesture has a
 unique `label` plus `bytes` for its MIDI message. Include `shortcut` with `key`
 and `mods` to assign a keyboard shortcut. Mapper also records an optional macOS
 `keyCode` for direct delivery. A shortcut may have a `label`.

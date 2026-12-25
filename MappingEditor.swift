@@ -39,12 +39,14 @@ struct WrappedJog: Codable, Equatable {
 }
 
 struct MappingControl: Codable {
-    let label: String
+    var label: String
     let bytes: [UInt8]
     var release: [UInt8]?
     var whileHeld: String?
     var shortcut: MappingShortcut?
     var wrap: WrappedJog?
+    var physicalControl: String?
+    var physicalName: String { physicalControl ?? label }
 }
 
 struct DeviceMapping: Codable {
@@ -141,8 +143,8 @@ struct MappingError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
-    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 410),
+final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 570),
                                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     private let saveButton = NSButton(title: "Save", target: nil, action: nil)
     private let changeStatus = NSTextField(labelWithString: "")
@@ -161,8 +163,10 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     let bridge = MappingBridge()
     private let bridgeButton = NSButton(title: "Enable Resolve Bridge…", target: nil, action: nil)
     private var focusObserver: Any?
-    private let name = NSTextField(string: "")
-    private let learned = NSTextField(labelWithString: "No gesture captured")
+    private let eventsTable = NSTableView()
+    private let controlsTable = NSTableView()
+    private var recentEvents: [[UInt8]] = []
+    private var physicalNames: [String] = []
     private let tabs = NSTabView()
     private let mode = NSPopUpButton()
     private let modulus = NSTextField(string: "128")
@@ -176,8 +180,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private var mappingRowViews: [(row: NSStackView, label: NSTextField, actions: NSStackView)] = []
     private let shortcutLabel = NSTextField(string: "")
     private let shortcutDisplay = NSTextField(labelWithString: "No shortcut captured")
-    private var draft: [UInt8]?
-    private var learning = false
     private var capturingShortcut = false
     private var mapping: DeviceMapping?
     private var file: URL?
@@ -195,9 +197,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         window.title = "MIDI Mapper · Controls & Mappings"
         window.delegate = self
         window.isReleasedWhenClosed = false
-        name.placeholderString = "Control name"
         shortcutLabel.placeholderString = "Optional mapping label"
-        mode.addItems(withTitles: ["Exact event", "Note release", "Note touch · hold K",
+        mode.addItems(withTitles: ["Exact events", "Note touch · hold K",
                                    "Wrapped jog · increasing", "Wrapped jog · decreasing"])
         mode.target = self
         mode.action = #selector(updateMode)
@@ -228,14 +229,37 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         func button(_ title: String, _ action: Selector) -> NSButton {
             NSButton(title: title, target: self, action: action)
         }
+        func table(_ table: NSTableView, title: String, height: CGFloat) -> NSScrollView {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(title))
+            column.title = title
+            table.addTableColumn(column)
+            table.dataSource = self
+            table.delegate = self
+            table.usesAlternatingRowBackgroundColors = true
+            table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+            let scroll = NSScrollView()
+            scroll.hasVerticalScroller = true
+            scroll.documentView = table
+            scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
+            return scroll
+        }
+        let eventList = table(eventsTable, title: "Live MIDI events", height: 110)
+        let controlList = table(controlsTable, title: "Physical controls", height: 100)
+        eventsTable.allowsMultipleSelection = true
         tab("Controls", [
-            NSTextField(labelWithString: "Choose a gesture, click Learn, then operate the MIDI control."),
-            NSStackView(views: [button("Learn", #selector(learn)), learned]),
-            NSStackView(views: [name, mode]),
+            eventList,
+            NSStackView(views: [mode, button("Create Control", #selector(createControl))]),
             NSStackView(views: [NSTextField(labelWithString: "Rotation condition"), touch]),
             wrapOptions,
-            button("Add Control", #selector(addControl)),
+            controlList,
+            NSStackView(views: [button("Rename…", #selector(renameControl)),
+                                button("Remove…", #selector(removeControl))]),
         ])
+        if let page = tabs.tabViewItem(at: 0).view {
+            for list in [eventList, controlList] {
+                list.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -28).isActive = true
+            }
+        }
         let mappingScroll = NSScrollView()
         mappingScroll.hasVerticalScroller = true
         mappingScroll.drawsBackground = false
@@ -271,7 +295,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             mappingScroll.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -28).isActive = true
             mappingEditor.widthAnchor.constraint(equalTo: mappingScroll.widthAnchor).isActive = true
         }
-        for field in [name, shortcutLabel] {
+        for field in [shortcutLabel] {
             field.widthAnchor.constraint(equalToConstant: 190).isActive = true
         }
         devices.target = self
@@ -291,9 +315,9 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         content.spacing = 8
         content.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
         tabs.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -32).isActive = true
-        tabs.heightAnchor.constraint(equalToConstant: 240).isActive = true
+        tabs.heightAnchor.constraint(equalToConstant: 395).isActive = true
         window.contentView = content
-        window.contentMinSize = NSSize(width: 480, height: 410)
+        window.contentMinSize = NSSize(width: 480, height: 570)
         focusObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.bridge.focusChanged() }
@@ -382,9 +406,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         endpoint = source
         stopBridge()
         reset()
-        draft = nil
-        learned.stringValue = "No gesture captured"
-        learning = false
         capturingShortcut = false
         var uid: Int32 = 0
         let connected = source != 0 &&
@@ -398,6 +419,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             status.stringValue = "Ready to learn MIDI"
             return
         }
+        recentEvents.removeAll()
+        eventsTable.reloadData()
         mapping = nil
         savedMapping = nil
         file = nil
@@ -418,7 +441,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
                 let data = try Data(contentsOf: url)
                 // Keep unsupported fields intact by failing closed.
                 let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-                let knownFields: Set<String> = ["label", "bytes", "release", "whileHeld", "shortcut", "wrap"]
+                let knownFields: Set<String> = ["label", "bytes", "release", "whileHeld", "shortcut", "wrap", "physicalControl"]
                 guard let object, Set(object.keys) == ["version", "device", "uid", "controls"],
                       let controls = object["controls"] as? [[String: Any]],
                       controls.allSatisfy({ Set($0.keys).isSubset(of: knownFields) }) else {
@@ -450,7 +473,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         render()
         tabs.selectTabViewItem(at: 1)
         if CommandLine.arguments.contains("--narrow") {
-            window.setContentSize(NSSize(width: 480, height: 410))
+            window.setContentSize(NSSize(width: 480, height: 570))
         }
         status.stringValue = "Synthetic MIDI demo"
         window.center()
@@ -468,7 +491,19 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         touch.removeAllItems()
         touch.addItem(withTitle: "Always")
         for control in mapping?.controls ?? [] where control.release != nil {
-            touch.addItem(withTitle: control.label)
+            touch.menu?.addItem(withTitle: control.physicalName, action: nil, keyEquivalent: "")
+            touch.itemArray.last?.representedObject = control.label
+        }
+        let selectedName = physicalNames.indices.contains(controlsTable.selectedRow)
+            ? physicalNames[controlsTable.selectedRow] : nil
+        physicalNames = []
+        var seen = Set<String>()
+        for control in mapping?.controls ?? [] where seen.insert(control.physicalName).inserted {
+            physicalNames.append(control.physicalName)
+        }
+        controlsTable.reloadData()
+        if let selectedName, let row = physicalNames.firstIndex(of: selectedName) {
+            controlsTable.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
         renderMappingRows()
         selectControl(index)
@@ -480,8 +515,11 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         for (index, control) in (mapping?.controls ?? []).enumerated() {
             let shortcut = control.shortcut?.display ?? "Unassigned"
             let action = control.release == nil ? shortcut : "Hold \(shortcut)"
-            let condition = control.whileHeld.map { " while holding \($0)" } ?? ""
-            let label = NSTextField(wrappingLabelWithString: "\(control.label)  →  \(action)\(condition)")
+            let condition = control.whileHeld.map { label in
+                let name = mapping?.controls.first { $0.label == label }?.physicalName ?? label
+                return " while holding \(name)"
+            } ?? ""
+            let label = NSTextField(wrappingLabelWithString: "\(gestureTitle(control))  →  \(action)\(condition)")
             let edit = NSButton(title: "Edit", target: self, action: #selector(editMapping(_:)))
             let more = NSButton(title: "…", target: self, action: #selector(showMappingMenu(_:)))
             edit.tag = index
@@ -528,7 +566,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         selectedControl = index
         let control = index.flatMap { mapping?.controls[$0] }
         mappingEditor.isHidden = control == nil
-        editingTitle.stringValue = control?.label ?? ""
+        editingTitle.stringValue = control.map(gestureTitle) ?? ""
         refreshShortcutFields()
     }
 
@@ -545,20 +583,65 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         stageShortcut(shortcut)
     }
 
-    @objc private func updateMode() {
-        let wrapped = mode.indexOfSelectedItem >= 3
-        wrapOptions.isHidden = !wrapped
-        touch.isEnabled = !wrapped && mode.indexOfSelectedItem != 2
-        draft = nil
-        learning = false
-        learned.stringValue = "No gesture captured"
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        tableView === eventsTable ? recentEvents.count : physicalNames.count
     }
 
-    @objc private func learn() {
-        guard mapping != nil else { return }
-        draft = nil
-        learning = true
-        learned.stringValue = "Operate the control now…"
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let title: String
+        if tableView === eventsTable {
+            let event = recentEvents[row]
+            title = "\(hex(event))    \(eventKind(event))"
+        } else {
+            let name = physicalNames[row]
+            let count = mapping?.controls.filter { $0.physicalName == name }.count ?? 0
+            title = count == 1 ? name : "\(name)    ·    \(count) gestures"
+        }
+        let field = NSTextField(labelWithString: title)
+        field.toolTip = title
+        return field
+    }
+
+    private func eventKind(_ event: [UInt8]) -> String {
+        switch DeviceMapping.canonical(event)?.first.map({ $0 >> 4 }) {
+        case 8: return "Note release"
+        case 9: return "Note press"
+        case 11: return "Control change"
+        case 14: return "Pitch bend"
+        default: return "Unsupported channel event"
+        }
+    }
+
+    private func gestureTitle(_ control: MappingControl) -> String {
+        guard control.physicalControl != nil else { return control.label }
+        let gesture: String
+        if control.release != nil {
+            gesture = "Touch"
+        } else if let wrap = control.wrap {
+            gesture = wrap.direction > 0 ? "Increasing" : "Decreasing"
+        } else {
+            gesture = "\(eventKind(control.bytes)) \(hex(control.bytes))"
+        }
+        return "\(control.physicalName) · \(gesture)"
+    }
+
+    private func recordEvent(_ event: [UInt8]) {
+        guard !recentEvents.contains(event) else { return }
+        var selection = eventsTable.selectedRowIndexes
+        if recentEvents.count == 128 {
+            guard let oldest = recentEvents.indices.first(where: { !selection.contains($0) }) else { return }
+            recentEvents.remove(at: oldest)
+            selection = IndexSet(selection.map { $0 > oldest ? $0 - 1 : $0 })
+        }
+        recentEvents.append(event)
+        eventsTable.reloadData()
+        eventsTable.selectRowIndexes(selection, byExtendingSelection: false)
+    }
+
+    @objc private func updateMode() {
+        let wrapped = mode.indexOfSelectedItem >= 2
+        wrapOptions.isHidden = !wrapped
+        touch.isEnabled = mode.indexOfSelectedItem == 0
     }
 
     @objc private func captureShortcut() {
@@ -567,36 +650,138 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         shortcutDisplay.stringValue = "Press a keyboard shortcut…"
     }
 
-    @objc private func addControl() {
-        guard var next = mapping, let draft else { return }
-        let enteredName = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let label = enteredName.isEmpty ? "Control \(next.controls.count + 1)" : enteredName
-        var control = MappingControl(label: label, bytes: draft)
-        if mode.indexOfSelectedItem == 2, draft[0] >> 4 == 9 {
-            control.release = [draft[0] - 16, draft[1], 0]
-            control.shortcut = MappingShortcut(key: "k", mods: [])
-        } else if mode.indexOfSelectedItem == 2 {
-            status.stringValue = "Learn a note press for touch-down."
+    private func askForName(_ title: String, initial: String, action: String) -> String? {
+        let alert = NSAlert()
+        alert.messageText = title
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = initial
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: action)
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            status.stringValue = "Enter a control name."
+            return nil
+        }
+        return name
+    }
+
+    @objc private func createControl() {
+        guard mapping != nil, !eventsTable.selectedRowIndexes.isEmpty else {
+            status.stringValue = "Select one or more MIDI events first."
             return
-        } else if mode.indexOfSelectedItem >= 3 {
-            guard let modulus = Int(modulus.stringValue), let limit = Int(maxDelta.stringValue) else {
-                status.stringValue = "Enter integer wrap settings."
+        }
+        let packets = eventsTable.selectedRowIndexes.map { recentEvents[$0] }
+        var number = physicalNames.count + 1
+        while physicalNames.contains("Control \(number)") { number += 1 }
+        guard let name = askForName("Create physical control", initial: "Control \(number)", action: "Create") else { return }
+        stageControl(name: name, packets: packets)
+    }
+
+    private func stageControl(name: String, packets: [[UInt8]]) {
+        guard var next = mapping else { return }
+        guard !physicalNames.contains(name) else {
+            status.stringValue = "A control already has that name."
+            return
+        }
+        let canonical = packets.compactMap(DeviceMapping.canonical)
+        guard canonical.count == packets.count, Set(canonical).count == packets.count else {
+            status.stringValue = "Select supported events with distinct MIDI gestures."
+            return
+        }
+        var gestures: [MappingControl] = []
+        switch mode.indexOfSelectedItem {
+        case 1:
+            guard canonical.count == 2, let down = canonical.first(where: { $0[0] >> 4 == 9 }),
+                  let up = canonical.first(where: { $0 == [down[0] - 16, down[1], 0] }) else {
+                status.stringValue = "Select matching note press and release for touch."
                 return
             }
-            control = MappingControl(label: label, bytes: Array(draft.prefix(draft[0] >> 4 == 14 ? 1 : 2)),
-                wrap: WrappedJog(direction: mode.indexOfSelectedItem == 3 ? 1 : -1,
-                                 modulus: modulus, maxDelta: limit))
-        } else if touch.indexOfSelectedItem > 0 {
-            control.whileHeld = touch.titleOfSelectedItem
+            gestures = [MappingControl(label: name, bytes: down, release: up,
+                                       shortcut: MappingShortcut(key: "k", mods: []))]
+        case 2, 3:
+            guard let event = canonical.first, canonical.count == 1,
+                  let range = Int(modulus.stringValue), let limit = Int(maxDelta.stringValue) else {
+                status.stringValue = "Select one jog event and enter integer wrap settings."
+                return
+            }
+            gestures = [MappingControl(label: name, bytes: Array(event.prefix(event[0] >> 4 == 14 ? 1 : 2)),
+                                       wrap: WrappedJog(direction: mode.indexOfSelectedItem == 2 ? 1 : -1,
+                                                        modulus: range, maxDelta: limit))]
+        default:
+            let touchLabel = touch.indexOfSelectedItem > 0
+                ? (touch.selectedItem?.representedObject as? String) : nil
+            gestures = packets.map { MappingControl(label: name, bytes: $0, whileHeld: touchLabel) }
         }
-        next.controls.append(control)
+        var labels = Set(next.controls.map(\.label))
+        for index in gestures.indices {
+            let base = gestures.count == 1 ? name : "\(name) · \(hex(gestures[index].bytes))"
+            var label = base
+            var suffix = 2
+            while !labels.insert(label).inserted {
+                label = "\(base) (\(suffix))"
+                suffix += 1
+            }
+            gestures[index].label = label
+            gestures[index].physicalControl = name
+        }
+        next.controls.append(contentsOf: gestures)
         if stage(next) {
-            name.stringValue = ""
-            self.draft = nil
-            learned.stringValue = "No gesture captured"
-            render(select: next.controls.count - 1)
-            if control.release == nil { tabs.selectTabViewItem(at: 1) }
+            render()
+            if let row = physicalNames.firstIndex(of: name) {
+                controlsTable.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            }
         }
+    }
+
+    private var selectedPhysicalName: String? {
+        let row = controlsTable.selectedRow
+        return physicalNames.indices.contains(row) ? physicalNames[row] : nil
+    }
+
+    @objc private func renameControl() {
+        guard let oldName = selectedPhysicalName,
+              let name = askForName("Rename physical control", initial: oldName, action: "Rename") else { return }
+        renameControl(oldName, to: name)
+    }
+
+    private func renameControl(_ oldName: String, to name: String) {
+        guard var next = mapping, oldName != name else { return }
+        guard !physicalNames.contains(name) else {
+            status.stringValue = "A control already has that name."
+            return
+        }
+        for index in next.controls.indices where next.controls[index].physicalName == oldName {
+            next.controls[index].physicalControl = name
+        }
+        if stage(next) { render() }
+    }
+
+    @objc private func removeControl() {
+        guard let name = selectedPhysicalName, let mapping else { return }
+        let gestures = mapping.controls.filter { $0.physicalName == name }
+        if gestures.contains(where: { $0.shortcut != nil }) {
+            let alert = NSAlert()
+            alert.messageText = "Remove \(name) and its shortcuts?"
+            alert.informativeText = "Save to apply this removal to the device."
+            alert.addButton(withTitle: "Remove Control").hasDestructiveAction = true
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        removeControl(named: name)
+    }
+
+    private func removeControl(named name: String) {
+        guard var next = mapping else { return }
+        let removed = Set(next.controls.filter { $0.physicalName == name }.map(\.label))
+        next.controls.removeAll { $0.physicalName == name }
+        if next.controls.contains(where: { $0.whileHeld.map(removed.contains) ?? false }) {
+            status.stringValue = "Another control uses this touch condition. Remove that control first."
+            return
+        }
+        if stage(next) { render() }
     }
 
     private func stageShortcut(_ captured: MappingShortcut) {
@@ -711,15 +896,49 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         precondition(saved.controls[1].shortcut == initial.controls[1].shortcut)
     }
 
+    func verifyPhysicalControls(_ initial: DeviceMapping) throws {
+        let url = directory.appendingPathComponent("device-\(initial.uid).json")
+        try initial.write(to: url)
+        file = url
+        savedMapping = initial
+        mapping = initial
+        render()
+        let press: [UInt8] = [144, 30, 127]
+        let release: [UInt8] = [128, 30, 0]
+        let clockwise: [UInt8] = [176, 31, 1]
+        let counterclockwise: [UInt8] = [176, 31, 127]
+        for event in [press, release, clockwise, counterclockwise, press] { receive(event) }
+        precondition(recentEvents == [press, release, clockwise, counterclockwise])
+        eventsTable.selectRowIndexes(IndexSet([0, 1]), byExtendingSelection: false)
+        receive([176, 31, 2])
+        precondition(eventsTable.selectedRowIndexes == IndexSet([0, 1]))
+        stageControl(name: "New button", packets: eventsTable.selectedRowIndexes.map { recentEvents[$0] })
+        stageControl(name: "New jog", packets: [clockwise, counterclockwise])
+        precondition(mapping?.controls.filter { $0.physicalName == "New button" }.map(\.bytes) == [press, release])
+        let touchName = initial.controls[1].physicalName
+        renameControl(touchName, to: "Renamed touch")
+        removeControl(named: "Renamed touch")
+        precondition(mapping?.controls[1].physicalName == "Renamed touch")
+        precondition(mapping?.controls[1].shortcut == initial.controls[1].shortcut)
+        precondition(mapping?.controls[2].whileHeld == initial.controls[2].whileHeld)
+        removeControl(named: "New button")
+        precondition(mapping?.controls.filter { $0.physicalName == "New jog" }.map(\.bytes) == [clockwise, counterclockwise])
+        let beforeSave = try JSONDecoder().decode(DeviceMapping.self, from: Data(contentsOf: url))
+        precondition(beforeSave.controls.count == initial.controls.count)
+        let saved = saveChanges()
+        precondition(saved)
+        load(device: initial.device, uid: initial.uid)
+        precondition(mapping?.controls.count == initial.controls.count + 2)
+        precondition(mapping?.controls[1].physicalName == "Renamed touch")
+    }
+
     func receive(_ packet: [UInt8]) {
+        if tabs.selectedTabViewItem == tabs.tabViewItem(at: 0) {
+            recordEvent(packet)
+        }
         guard let mapping, let bytes = DeviceMapping.canonical(packet) else { return }
         bridge.receive(bytes, mapping: mapping)
         guard window.isKeyWindow else { return }
-        if learning && (mode.indexOfSelectedItem != 1 || bytes[0] >> 4 == 8) {
-            learning = false
-            draft = bytes
-            learned.stringValue = hex(bytes)
-        }
         previewBridge.arm()
         previewBridge.receive(bytes, mapping: mapping)
     }
@@ -738,7 +957,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     func windowWillClose(_ notification: Notification) { stopBridge() }
 
     func windowDidResignKey(_ notification: Notification) {
-        learning = false
         capturingShortcut = false
         reset()
     }

@@ -746,6 +746,8 @@ if CommandLine.arguments.contains("--self-test") {
     let bridgeMap = DeviceMapping(device: "Synthetic MIDI", uid: 123, controls: [control, touch, rotation, wrapped])
     try bridgeMap.validate()
     try MappingEditor(directory: directory).verifyStagedSaving(bridgeMap)
+    try MappingEditor(directory: directory).verifyPhysicalControls(bridgeMap)
+    print("Controls: distinct MIDI events, stable selection, grouping, rename, removal and reload OK.")
     print("Device Save: staged removal, touch hold, disconnect and failed-write recovery OK.")
     var target: pid_t? = nil
     var emitted: [String] = []
