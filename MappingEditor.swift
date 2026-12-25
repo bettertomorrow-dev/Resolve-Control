@@ -172,7 +172,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private let modulus = NSTextField(string: "128")
     private let maxDelta = NSTextField(string: "8")
     private let wrapOptions = NSStackView()
-    private let touch = NSPopUpButton()
     private let mappingsTable = NSTableView()
     private var proposedShortcut: MappingShortcut?
     private let mappingEditor = NSStackView()
@@ -260,7 +259,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         tab("Controls", [
             eventList,
             NSStackView(views: [mode, button("Create Control", #selector(createControl))]),
-            NSStackView(views: [NSTextField(labelWithString: "Rotation condition"), touch]),
             wrapOptions,
             controlList,
             NSStackView(views: [button("Rename…", #selector(renameControl)),
@@ -469,7 +467,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                                   shortcut: MappingShortcut(key: "space", mods: []))
         let touch = MappingControl(label: "Jog touch", bytes: [144, 2, 127], release: [128, 2, 0],
                                    shortcut: MappingShortcut(key: "k", mods: []))
-        let rotate = MappingControl(label: "Jog clockwise on the right wheel", bytes: [176, 3, 1], whileHeld: touch.label,
+        let rotate = MappingControl(label: "Jog clockwise on the right wheel", bytes: [176, 3, 1],
                                     shortcut: MappingShortcut(key: "l", mods: []))
         let next = DeviceMapping(device: "Synthetic MIDI", uid: 1, controls: [play, touch, rotate])
         try next.validate()
@@ -492,12 +490,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
 
     private func render() {
-        touch.removeAllItems()
-        touch.addItem(withTitle: "Always")
-        for control in mapping?.controls ?? [] where control.release != nil {
-            touch.menu?.addItem(withTitle: control.physicalName, action: nil, keyEquivalent: "")
-            touch.itemArray.last?.representedObject = control.label
-        }
         let selectedName = physicalNames.indices.contains(controlsTable.selectedRow)
             ? physicalNames[controlsTable.selectedRow] : nil
         physicalNames = []
@@ -674,7 +666,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     @objc private func updateMode() {
         let wrapped = mode.indexOfSelectedItem >= 2
         wrapOptions.isHidden = !wrapped
-        touch.isEnabled = mode.indexOfSelectedItem == 0
     }
 
     @objc private func captureShortcut() {
@@ -745,9 +736,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                                        wrap: WrappedJog(direction: mode.indexOfSelectedItem == 2 ? 1 : -1,
                                                         modulus: range, maxDelta: limit))]
         default:
-            let touchLabel = touch.indexOfSelectedItem > 0
-                ? (touch.selectedItem?.representedObject as? String) : nil
-            gestures = packets.map { MappingControl(label: name, bytes: $0, whileHeld: touchLabel) }
+            gestures = packets.map { MappingControl(label: name, bytes: $0) }
         }
         var labels = Set(next.controls.map(\.label))
         for index in gestures.indices {
@@ -1026,7 +1015,9 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         precondition(mapping?.controls[1].shortcut == initial.controls[1].shortcut)
         precondition(mapping?.controls[2].whileHeld == initial.controls[2].whileHeld)
         stageRemoval(named: "New button")
-        precondition(mapping?.controls.filter { $0.physicalName == "New jog" }.map(\.bytes) == [clockwise, counterclockwise])
+        let jogGestures = mapping?.controls.filter { $0.physicalName == "New jog" } ?? []
+        precondition(jogGestures.map(\.bytes) == [clockwise, counterclockwise])
+        precondition(jogGestures.allSatisfy { $0.whileHeld == nil })
         let beforeSave = try JSONDecoder().decode(DeviceMapping.self, from: Data(contentsOf: url))
         precondition(beforeSave.controls.count == initial.controls.count)
         let saved = saveChanges()

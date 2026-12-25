@@ -165,10 +165,10 @@ control. Assign each gesture separately in **Mappings**. For an absolute jog,
 select one event and create each direction with **Wrapped jog · increasing**
 or **Wrapped jog · decreasing**. Use the same modulus and maximum step for both.
 
-For the right jog, select the matching note press and release and choose
-**Note touch · hold K** before creating its touch control. Select that control
-under **Rotation condition** when creating the relative directions.
-Assign each direction in **Mappings**. Touch-up, focus loss, disconnect and Stop
+To assign a key that stays down while you touch the jog, select the matching
+note press and release and choose **Note touch · hold K**. Assign rotation
+directions separately in **Mappings**. The editor creates individual actions.
+Existing mappings that require a held touch still work. Touch-up, focus loss, disconnect and Stop
 release K. Returning to Resolve after focus loss requires a fresh touch-down.
 
 After building, run `open -n ".scratch/MIDI Mapper.app" --args --mapping-demo`
