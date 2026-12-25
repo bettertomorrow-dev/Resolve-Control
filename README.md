@@ -27,8 +27,18 @@ and the installer can add a shortcut in `~/Applications`. No sudo is needed.
 1. Connect your controller. For the Traktor S2 Mk3, hold the left **FLX** button while connecting USB and look for the green pad flash. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
 2. Open **Resolve Control.app** and choose your device. Operate a button or jog. Its row appears in **MIDI Controls**. Click its name to edit it.
 3. In **Resolve Mappings**, open the row’s **…** menu. Choose **Assign Shortcut…**, press the shortcut, click **Apply**, then click **Save Config**.
-4. Open a copy of your timeline in Resolve. If the app shows **Request Accessibility Access**, click it, grant access to the installed **Resolve Control** app in System Settings, and return to the app. When the button says **Enable Resolve Bridge**, click it and confirm.
+4. Open a copy of your timeline in Resolve. Follow the bridge button states below to enable shortcuts.
 5. Bring Resolve to the foreground, focus the copied timeline, and operate the mapped control. Click **Stop Resolve Bridge** or quit Resolve Control when done.
+
+### Resolve Bridge and Accessibility
+
+You can check all three states without a controller or saved mapping.
+
+| Button | What to do |
+| --- | --- |
+| **Request Accessibility Access** | Click to open the macOS prompt. Allow **Resolve Control** in **System Settings → Privacy & Security → Accessibility**, then return to the app. The bridge stays off. |
+| **Enable Resolve Bridge** | The running app has access. Click and confirm to start the bridge. |
+| **Stop Resolve Bridge** | The bridge is on. Click to stop it. |
 
 Learning controls and saving mappings require no Accessibility grant. The
 bridge starts off and sends shortcuts only while DaVinci Resolve is active.
@@ -47,12 +57,11 @@ Quit Resolve Control and run `./update.sh` from the installation folder.
 It shows the available revision and asks before building. Updates leave
 `mappings/` in place. The command-line updater is the current update workflow.
 
-macOS may ask for Accessibility again after an update because each build is
-signed locally with an ad-hoc signature. Enable the bridge to show the macOS
-permission prompt with **Request Accessibility Access**. Grant access to **Resolve Control** in
-**System Settings → Privacy & Security → Accessibility**, then enable the
-bridge again. After an interactive update, the updater offers to reset
-Accessibility for Resolve Control. The default keeps your current decision.
+Each revision has a local ad-hoc signature. macOS may require a new Accessibility
+grant after an update. After a successful interactive update, press Return to
+keep the current permission decision or enter `y` to reset it for Resolve Control
+only. A reset clears the previous decision. You still need to grant access
+manually using **Request Accessibility Access**.
 
 If the optional reset fails, quit Resolve Control and retry in Terminal:
 
@@ -60,7 +69,12 @@ If the optional reset fails, quit Resolve Control and retry in Terminal:
 /usr/bin/tccutil reset Accessibility io.github.bettertomorrow-dev.resolve-control
 ```
 
-Open Resolve Control again, enable the bridge and grant access manually.
+If the button still says **Request Accessibility Access**, quit the app and
+remove its stale entry from Accessibility if present. Reopen the updated app
+from your installation folder and request access again. If the entry is missing,
+follow [Apple’s Accessibility instructions](https://support.apple.com/guide/mac-help/allow-accessibility-apps-to-access-your-mac-mh43185/mac)
+to add the installed app manually. Confirm that **Enable Resolve Bridge** appears
+before enabling the bridge.
 
 <details>
 <summary>Review the installer and advanced options</summary>
