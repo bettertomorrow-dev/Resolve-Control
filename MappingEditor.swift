@@ -504,6 +504,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
         controlsTable.reloadData()
         if let selectedName, let row = physicalNames.firstIndex(of: selectedName) {
             controlsTable.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        } else {
+            controlsTable.deselectAll(nil)
         }
         renderMappingRows()
         selectControl(index)
@@ -744,10 +746,10 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
     @objc private func renameControl() {
         guard let oldName = selectedPhysicalName,
               let name = askForName("Rename physical control", initial: oldName, action: "Rename") else { return }
-        renameControl(oldName, to: name)
+        stageRename(oldName, to: name)
     }
 
-    private func renameControl(_ oldName: String, to name: String) {
+    private func stageRename(_ oldName: String, to name: String) {
         guard var next = mapping, oldName != name else { return }
         guard !physicalNames.contains(name) else {
             status.stringValue = "A control already has that name."
@@ -770,10 +772,10 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        removeControl(named: name)
+        stageRemoval(named: name)
     }
 
-    private func removeControl(named name: String) {
+    private func stageRemoval(named name: String) {
         guard var next = mapping else { return }
         let removed = Set(next.controls.filter { $0.physicalName == name }.map(\.label))
         next.controls.removeAll { $0.physicalName == name }
@@ -916,12 +918,12 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
         stageControl(name: "New jog", packets: [clockwise, counterclockwise])
         precondition(mapping?.controls.filter { $0.physicalName == "New button" }.map(\.bytes) == [press, release])
         let touchName = initial.controls[1].physicalName
-        renameControl(touchName, to: "Renamed touch")
-        removeControl(named: "Renamed touch")
+        stageRename(touchName, to: "Renamed touch")
+        stageRemoval(named: "Renamed touch")
         precondition(mapping?.controls[1].physicalName == "Renamed touch")
         precondition(mapping?.controls[1].shortcut == initial.controls[1].shortcut)
         precondition(mapping?.controls[2].whileHeld == initial.controls[2].whileHeld)
-        removeControl(named: "New button")
+        stageRemoval(named: "New button")
         precondition(mapping?.controls.filter { $0.physicalName == "New jog" }.map(\.bytes) == [clockwise, counterclockwise])
         let beforeSave = try JSONDecoder().decode(DeviceMapping.self, from: Data(contentsOf: url))
         precondition(beforeSave.controls.count == initial.controls.count)
