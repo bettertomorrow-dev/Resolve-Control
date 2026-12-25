@@ -18,7 +18,7 @@ The demonstrated setup uses the S2 Mk3 in MIDI mode. MIDI Mapper records its eve
 
 We currently distribute Resolve Control as source code because we don't have an Apple
 Developer membership to sign and notarize prebuilt macOS apps. If you'd like to support
-the project and help us offer ready-to-install builds for everyone, donations are very welcome.
+the project and help us offer ready-to-install builds for everyone, [donations are very welcome](https://litvinovich.dev/donate/).
 
 Open Terminal. Copy a full commit ID from the project's stable `main` history and substitute it below. Review that
 revision on GitHub, including the build launcher and Swift source. A coding agent
