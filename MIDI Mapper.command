@@ -5,8 +5,9 @@ if [[ "${1:-}" == "--self-test" && -n "${2:-}" ]]; then
 fi
 cd -- "${0:A:h}"
 app="$PWD/.scratch/MIDI Mapper.app"
-exe="$app/Contents/MacOS/MIDIMapper"
+exe="$app/Contents/MacOS/ResolveControl"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+rm -f -- "$app/Contents/MacOS/MIDIMapper"
 if [[ ! -x "$exe" || MIDIMapper.swift -nt "$exe" || MappingEditor.swift -nt "$exe" || MappingBridge.swift -nt "$exe" || "$0" -nt "$exe" ]]; then
   /usr/bin/swiftc -swift-version 5 MIDIMapper.swift MappingEditor.swift MappingBridge.swift -o "$exe"
 fi
@@ -14,8 +15,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>MIDIMapper</string>
-<key>CFBundleIdentifier</key><string>io.github.bettertomorrow-dev.resolve-control.mapper</string>
+<key>CFBundleExecutable</key><string>ResolveControl</string>
+<key>CFBundleIdentifier</key><string>io.github.bettertomorrow-dev.resolve-control</string>
 <key>CFBundleName</key><string>Resolve Control</string>
 <key>CFBundleDisplayName</key><string>Resolve Control</string>
 <key>CFBundleIconFile</key><string>ResolveControl.icns</string>
