@@ -273,7 +273,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         }
         let mappingScroll = table(mappingsTable, columns: [
             ("Hardware Gesture", 240), ("Shortcut", 100), ("Mapping Label", 110), ("Actions", 128),
-        ], height: 140)
+        ], height: 156)
         mappingsTable.rowHeight = 24
         mappingsTable.columnAutoresizingStyle = .noColumnAutoresizing
         for column in mappingsTable.tableColumns.dropLast() {
