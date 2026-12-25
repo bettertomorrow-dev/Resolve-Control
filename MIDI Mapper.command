@@ -6,7 +6,7 @@ fi
 cd -- "${0:A:h}"
 app="$PWD/.scratch/MIDI Mapper.app"
 exe="$app/Contents/MacOS/MIDIMapper"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 if [[ ! -x "$exe" || MIDIMapper.swift -nt "$exe" || MappingEditor.swift -nt "$exe" || MappingBridge.swift -nt "$exe" || "$0" -nt "$exe" ]]; then
   /usr/bin/swiftc -swift-version 5 MIDIMapper.swift MappingEditor.swift MappingBridge.swift -o "$exe"
 fi
@@ -18,9 +18,11 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>io.github.bettertomorrow-dev.resolve-control.mapper</string>
 <key>CFBundleName</key><string>Resolve Control</string>
 <key>CFBundleDisplayName</key><string>Resolve Control</string>
+<key>CFBundleIconFile</key><string>ResolveControl.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 PLIST
+cp resources/ResolveControl.icns "$app/Contents/Resources/ResolveControl.icns"
 if ! /usr/bin/codesign --verify "$app" 2>/dev/null; then
   /usr/bin/codesign --force --sign - "$app"
 fi
