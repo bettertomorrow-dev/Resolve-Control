@@ -755,6 +755,8 @@ if CommandLine.arguments.contains("--self-test") {
     MappingEditor(directory: directory).verifyColumnResizing()
     print("Both tables keep user-adjusted widths on window resize; action columns stay fixed.")
     print("Device isolation: switch, discover, assign, save and reopen independent overlapping input and shortcut OK.")
+    try MappingEditor(directory: directory).verifyDeviceType(bridgeMap)
+    print("JSON v2: MIDI type round-trip, private untyped fixture and unsupported type rejection OK.")
     try MappingEditor(directory: directory).verifyReservedCondition()
     print("JSON contract: reserved composite condition rejected without changing the file.")
     let testedEditor = MappingEditor(directory: directory)

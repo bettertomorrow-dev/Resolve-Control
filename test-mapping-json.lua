@@ -55,7 +55,7 @@ assert(not pcall(contract.compile, config))
 print("OK: JSON contract, independent devices, conflicts, press/release, relative and wrapped jog, touch and reset")
 
 local v2 = {
-    version = 2, uid = 5, device = "Synthetic v2",
+    version = 2, deviceType = "midi", uid = 5, device = "Synthetic v2",
     physicalControls = {{id = "wheel", label = "Right jog", type = "Control Change Relative"}},
     gestures = {
         {id = "down", controlID = "wheel", label = "Touch", midi = {bytes = {144, 2, 100}, release = {128, 2, 0}, anyNoteVelocity = true}},
@@ -70,6 +70,12 @@ matchV2({144, 2, 80})
 assert(matchV2(rotate).shortcut.label == "Shuttle" and not matchV2({176, 2, 127}))
 local _, releaseV2 = matchV2({128, 2, 0})
 assert(releaseV2 == "up" and not matchV2(rotate))
+v2.deviceType = nil
+assert(pcall(contract.compile, v2))
+v2.deviceType = "gamepad"
+local accepted, reason = pcall(contract.compile, v2)
+assert(not accepted and reason:find("Unsupported mapping device type", 1, true))
+v2.deviceType = "midi"
 v2.gestures[2].condition = {held = "down"}
 assert(not pcall(contract.compile, v2))
 v2.gestures[2].condition = nil
@@ -103,7 +109,7 @@ for index, name in ipairs(devices) do
 end
 files["test/device-2.json"].controls[1].label = "Older Second"
 files["test/device-2.v2.json"] = {
-    version = 2, uid = 2, device = "Second",
+    version = 2, deviceType = "midi", uid = 2, device = "Second",
     physicalControls = {{id = "pad", label = "Pad"}},
     gestures = {{id = "play", controlID = "pad", label = "Second", midi = {bytes = press}}},
     bindings = {play = key("space")},

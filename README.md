@@ -191,6 +191,7 @@ to the app or checkout launcher.
 ```json
 {
   "version": 2,
+  "deviceType": "midi",
   "uid": 123,
   "device": "Example MIDI controller",
   "physicalControls": [{"id": "pad-1", "label": "Play pad"}],
@@ -201,6 +202,14 @@ to the app or checkout launcher.
   "bindings": {"pad-1-press": {"key": "space", "mods": [], "label": "Play"}}
 }
 ```
+
+New v2 files require `deviceType: "midi"`. The `uid` identifies a CoreMIDI
+endpoint and `gestures[].midi` describes its MIDI input. A future gamepad type
+can use its own identifier and input format with the same physical controls,
+gestures and bindings. This release rejects unsupported types.
+
+The reader accepts private v2 files made before this field existed as MIDI.
+Saving one writes the discriminator.
 
 A physical control can own several gestures and may have a detected MIDI
 `type`. Rename changes its label and keeps its ID. Each gesture has a stable ID and a MIDI recognizer. A binding maps that

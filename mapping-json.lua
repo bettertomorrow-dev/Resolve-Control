@@ -55,8 +55,9 @@ local function checkFields(value, allowed)
 end
 
 local function adaptV2(config)
-    checkFields(config, {version = true, device = true, uid = true, physicalControls = true,
-        gestures = true, bindings = true})
+    checkFields(config, {version = true, deviceType = true, device = true, uid = true,
+        physicalControls = true, gestures = true, bindings = true})
+    assert(config.deviceType == nil or config.deviceType == "midi", "Unsupported mapping device type")
     local hardware, names, ids, controls = {}, {}, {}, {}
     local types = {["Note On/Off"] = true, ["Control Change"] = true, ["Control Change Absolute"] = true,
         ["Control Change Relative"] = true, ["Pitch Bend"] = true}

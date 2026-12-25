@@ -236,6 +236,7 @@ private struct DeviceMappingDocument: Codable {
     }
 
     let version: Int
+    let deviceType: String?
     let device: String
     let uid: Int32
     let physicalControls: [PhysicalControl]
@@ -244,6 +245,7 @@ private struct DeviceMappingDocument: Codable {
 
     init(_ mapping: DeviceMapping) {
         version = 2
+        deviceType = "midi"
         device = mapping.device
         uid = mapping.uid
         var seen = Set<String>()
@@ -308,11 +310,15 @@ extension DeviceMapping {
             }
             mapping = imported
         } else {
-            guard version == 2, Set(object.keys) == ["version", "device", "uid", "physicalControls", "gestures", "bindings"],
+            guard version == 2,
+                  Set(object.keys).subtracting(["deviceType"]) == ["version", "device", "uid", "physicalControls", "gestures", "bindings"],
                   let controls = object["physicalControls"] as? [[String: Any]],
                   let gestures = object["gestures"] as? [[String: Any]],
                   let bindings = object["bindings"] as? [String: [String: Any]] else {
                 throw MappingError(message: "Invalid device mapping file.")
+            }
+            if let deviceType = object["deviceType"], deviceType as? String != "midi" {
+                throw MappingError(message: "Unsupported mapping device type.")
             }
             try checkFields(controls, allowed: ["id", "label", "type"])
             try checkFields(gestures, allowed: ["id", "controlID", "label", "midi", "legacyWhileHeld"])
@@ -1298,6 +1304,29 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         precondition(original == backup)
         try FileManager.default.removeItem(at: v2)
         try FileManager.default.removeItem(at: v1)
+    }
+
+    func verifyDeviceType(_ initial: DeviceMapping) throws {
+        let url = directory.appendingPathComponent("typed-device.json")
+        try initial.write(to: url)
+        let data = try Data(contentsOf: url)
+        var object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        precondition(object["deviceType"] as? String == "midi")
+        object.removeValue(forKey: "deviceType")
+        let privateV2 = try JSONSerialization.data(withJSONObject: object)
+        let imported = try DeviceMapping.read(privateV2, version: 2)
+        precondition(imported.controls.map(\.shortcut) == initial.controls.map(\.shortcut))
+        try imported.write(to: url)
+        let encoded = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+        precondition(encoded["deviceType"] as? String == "midi")
+        object["deviceType"] = "gamepad"
+        let unsupported = try JSONSerialization.data(withJSONObject: object)
+        do {
+            _ = try DeviceMapping.read(unsupported, version: 2)
+            preconditionFailure("Accepted an unsupported device type.")
+        } catch let error as MappingError {
+            precondition(error.message == "Unsupported mapping device type.")
+        }
     }
 
     func verifyReservedCondition() throws {
