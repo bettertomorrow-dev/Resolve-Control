@@ -20,8 +20,7 @@ We currently distribute Resolve Control as source code because we don't have an 
 Developer membership to sign and notarize prebuilt macOS apps. If you'd like to support
 the project and help us offer ready-to-install builds for everyone, donations are very welcome.
 
-Open Terminal in the folder where you want `Resolve Control/`. Copy a full commit
-ID from the project's stable `main` history and substitute it below. Review that
+Open Terminal. Copy a full commit ID from the project's stable `main` history and substitute it below. Review that
 revision on GitHub, including the build launcher and Swift source. A coding agent
 can help explain the code. Review its findings against the source before running it.
 
@@ -35,13 +34,20 @@ less "$installer"
 /bin/zsh "$installer" --commit "$commit"
 ```
 
-The installer shows the destination before asking for confirmation. Use `--dry-run`
+The installer offers `~/Resolve Control` and shows the exact path before asking
+for confirmation. Enter an absolute or relative path, or enter `.` to use the
+current folder. Choose a new or empty folder. For scripted path selection, pass
+`--destination "/path with spaces/Resolve Control"`. Use `--dry-run`
 with the same command to check dependencies without cloning or installing.
 If a dependency is missing, follow the installer’s instructions and rerun it.
 Homebrew is optional. The installer uses your existing developer tools and needs no sudo.
 
 Open `MIDI Mapper.app` in Finder. The installer can also create a shortcut in
-`~/Applications` if you opt in. The real bundle lives at
+`~/Applications` if you opt in. It points directly to the real bundle. If you
+move the installation, both the app and mappings move with it. Check the target
+of the old shortcut and remove it if stale. Then run the reviewed installer with
+`--destination "/new/path/Resolve Control" --repair-shortcut` to recreate it.
+The installer keeps any existing app or link at that name. The real bundle lives at
 `mappings/.app/MIDI Mapper.app` so the current Mapper saves its JSON in
 `mappings/`. Treat `mappings/` as user data and `source/` as the Git checkout.
 The shared JSON location is `mappings/signals.local.json`. Any mapping prototype

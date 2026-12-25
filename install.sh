@@ -8,6 +8,8 @@ dry_run=false
 mode=${0:t}
 check=false
 approved=
+destination=
+repair=false
 if [[ "$mode" == update.sh && ( "${1:-}" == --check || "${1:-}" == --check-details ) ]]; then
   root=${0:A:h}
   source_dir="$root/source"
@@ -31,6 +33,13 @@ fi
 while (( $# )); do
   case "$1" in
     --dry-run) dry_run=true ;;
+    --destination)
+      shift
+      [[ "$mode" != update.sh && -n "${1:-}" ]] || exit 2
+      destination=$1 ;;
+    --repair-shortcut)
+      [[ "$mode" != update.sh ]] || exit 2
+      repair=true ;;
     --apply)
       shift
       if [[ "$mode" != update.sh || ${1:-} != [[:xdigit:]]## || ${#1} != 40 ]]; then
@@ -105,16 +114,41 @@ build() {
   mv "$checkout/.scratch/MIDI Mapper.app" "$destination"
 }
 
+offer_shortcut() {
+  local applications="$HOME/Applications"
+  local shortcut="$applications/MIDI Mapper.app"
+  local bundle="$root/mappings/.app/MIDI Mapper.app"
+  if [[ -e "$shortcut" || -L "$shortcut" ]]; then
+    print -r -- "Existing shortcut or app kept: $shortcut"
+    print 'After moving the installation, check the old shortcut target. Remove the stale shortcut yourself, then rerun repair.'
+  elif confirm "Create a shortcut at $shortcut? No sudo required. [y/N]" no; then
+    mkdir -p "$applications"
+    ln -sh "$bundle" "$shortcut" || die 'Could not create the shortcut.'
+  fi
+}
+
 if [[ "$mode" == update.sh ]]; then
   root=${0:A:h}
   print -r -- "Update: $root"
 else
-  root="$PWD/Resolve Control"
+  if [[ -z "$destination" ]] && ! $dry_run; then
+    printf 'Installation folder [%s/Resolve Control] (enter . for this folder): ' "$HOME"
+    IFS= read -r destination || exit 0
+  fi
+  destination=${destination:-"$HOME/Resolve Control"}
+  if [[ "$destination" == '~/'* ]]; then destination="$HOME/${destination#\~/}"; fi
+  root=${destination:A}
   print -r -- "Install: $root"
 fi
 
 if [[ "$ref" != main && ( ${#ref} != 40 || "$ref" != [[:xdigit:]]## ) ]]; then
   die 'Use a full 40-character commit ID.'
+fi
+if $repair; then
+  [[ -x "$root/mappings/.app/MIDI Mapper.app/Contents/MacOS/MIDIMapper" ]] ||
+    die 'No installed MIDI Mapper bundle at this destination.'
+  if ! $dry_run; then offer_shortcut; fi
+  exit 0
 fi
 preflight || exit 1
 if $dry_run; then
@@ -179,9 +213,18 @@ if [[ "$mode" == update.sh ]]; then
   exit 0
 fi
 
-[[ ! -e "$root" && ! -L "$root" ]] || die "Already exists: $root. Use its update.sh or choose another directory."
+check_destination() {
+  if [[ -e "$root" || -L "$root" ]]; then
+    local -a contents=( "$root"/*(DN) )
+    [[ -d "$root" && ${#contents} == 0 ]] ||
+      die "Destination is occupied: $root. Use its update.sh or choose an empty folder."
+  fi
+}
+
+check_destination
 confirm 'Install here? [Y/n]' yes || exit 0
-stage=$(mktemp -d "$PWD/.resolve-control.XXXXXXXX")
+mkdir -p "${root:h}"
+stage=$(mktemp -d "${root:h}/.resolve-control.XXXXXXXX")
 git clone --branch main -- "$repo" "$stage/source"
 if [[ "$ref" != main ]]; then git -C "$stage/source" checkout --detach "$ref"; fi
 mkdir -p "$stage/mappings/.app"
@@ -189,18 +232,13 @@ build "$stage/source" "$stage/mappings/.app/MIDI Mapper.app"
 ln -s 'mappings/.app/MIDI Mapper.app' "$stage/MIDI Mapper.app"
 cp -- "${0:A}" "$stage/update.sh"
 chmod +x "$stage/update.sh"
-mkdir "$root" || die "Destination already exists: $root"
-mv "$stage/"* "$root/"
+check_destination
+mkdir -p "$root"
+mv -n "$stage/"* "$root/"
+local_remaining=( "$stage"/*(DN) )
+(( ${#local_remaining} == 0 )) || die 'Destination changed during installation.'
 print -r -- "Installed: $root"
-
-applications="$HOME/Applications"
-shortcut="$applications/MIDI Mapper.app"
-if [[ -e "$shortcut" || -L "$shortcut" ]]; then
-  print -r -- "Existing shortcut or app kept: $shortcut"
-elif confirm "Create a shortcut at $shortcut? No sudo required. [y/N]" no; then
-  mkdir -p "$applications"
-  ln -sh "$root/MIDI Mapper.app" "$shortcut" || print -u2 'Could not create the shortcut.'
-fi
+offer_shortcut
 print 'For bridge setup and Accessibility, see source/README.md. Bridge activation is manual.'
 if confirm 'Open MIDI Mapper now? [y/N]' no; then
   /usr/bin/open "$root/mappings/.app/MIDI Mapper.app"
