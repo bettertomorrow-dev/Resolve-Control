@@ -23,6 +23,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 PLIST
+if revision=$(git rev-parse --verify HEAD 2>/dev/null); then
+  /usr/bin/plutil -insert ResolveControlRevision -string "$revision" "$app/Contents/Info.plist"
+fi
 cp resources/ResolveControl.icns "$app/Contents/Resources/ResolveControl.icns"
 if ! /usr/bin/codesign --verify "$app" 2>/dev/null; then
   /usr/bin/codesign --force --sign - "$app"
