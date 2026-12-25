@@ -1,5 +1,6 @@
 # Controller data, local configuration and credentials
 *.local.*
+device-*.json
 /captures*.json
 /signals*.json
 .env
