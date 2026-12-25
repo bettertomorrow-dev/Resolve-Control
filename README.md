@@ -1,5 +1,7 @@
 # Resolve Control
 
+![Resolve Control, BYOD setup prototype for DaVinci Resolve. A Traktor Kontrol S2 Mk3 over a Resolve timeline.](docs/assets/resolve-control-header.png)
+
 Resolve Control is an experimental macOS project for controlling DaVinci Resolve with external devices. It currently supports MIDI, with a demonstrated setup using the Traktor Kontrol S2 Mk3.
 
 Gamepad support and a possible Salai integration are ideas for future exploration.
