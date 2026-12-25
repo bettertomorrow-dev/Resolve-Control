@@ -747,6 +747,8 @@ if CommandLine.arguments.contains("--self-test") {
     try bridgeMap.validate()
     try MappingEditor(directory: directory).verifyStagedSaving(bridgeMap)
     try MappingEditor(directory: directory).verifyPhysicalControls(bridgeMap)
+    try MappingEditor(directory: directory).verifyReservedCondition()
+    print("JSON contract: reserved composite condition rejected without changing the file.")
     let testedEditor = MappingEditor(directory: directory)
     try testedEditor.verifyMappingEditor(bridgeMap)
     if let capturePath = ProcessInfo.processInfo.environment["RESOLVE_CONTROL_TEST_SCREENSHOTS"] {

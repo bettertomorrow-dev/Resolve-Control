@@ -18,6 +18,14 @@ local config = device(1, {
         shortcut = key("left")},
 })
 local match, reset = contract.compile(config)
+local compound = device(4, {
+    {label = "Conditional", bytes = press, shortcut = key("space"), condition = {held = "Modifier"}},
+})
+local compiled, reason = pcall(contract.compile, compound)
+assert(not compiled and reason:find("Composite gesture conditions are unsupported", 1, true))
+compound.version = 2
+assert(not pcall(contract.compile, compound))
+print("OK: reserved composite condition rejected before matching")
 local other = contract.compile(device(2, {{label = "Split", bytes = press, shortcut = key("b")}}))
 assert(match(press).label == "Play" and other(press).label == "Split")
 assert(match({144, 5, 127}).shortcut.key == "space")

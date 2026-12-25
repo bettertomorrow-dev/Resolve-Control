@@ -60,6 +60,7 @@ function json.compile(config)
     end
     for _, control in ipairs(array(config.controls)) do
         assert(type(control) == "table" and nonempty(control.label), "Missing control label")
+        assert(control.condition == nil, "Composite gesture conditions are unsupported in this release")
         assert(not labels[control.label], "Duplicate control name")
         labels[control.label] = true
         assert(control.whileHeld == nil or nonempty(control.whileHeld), "Invalid touch condition")

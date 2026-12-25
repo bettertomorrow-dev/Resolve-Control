@@ -443,11 +443,19 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                 let data = try Data(contentsOf: url)
                 // Keep unsupported fields intact by failing closed.
                 let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-                let knownFields: Set<String> = ["label", "bytes", "release", "whileHeld", "shortcut", "wrap", "physicalControl"]
                 guard let object, Set(object.keys) == ["version", "device", "uid", "controls"],
-                      let controls = object["controls"] as? [[String: Any]],
-                      controls.allSatisfy({ Set($0.keys).isSubset(of: knownFields) }) else {
-                    throw MappingError(message: "This file uses controls the prototype cannot edit.")
+                      let controls = object["controls"] as? [[String: Any]] else {
+                    throw MappingError(message: "Invalid device mapping file.")
+                }
+                guard object["version"] as? Int == 1 else {
+                    throw MappingError(message: "Unsupported mapping version.")
+                }
+                guard !controls.contains(where: { $0.keys.contains("condition") }) else {
+                    throw MappingError(message: "Composite gesture conditions are unsupported in this release.")
+                }
+                let knownFields: Set<String> = ["label", "bytes", "release", "whileHeld", "shortcut", "wrap", "physicalControl"]
+                guard controls.allSatisfy({ Set($0.keys).isSubset(of: knownFields) }) else {
+                    throw MappingError(message: "This file uses unsupported mapping fields.")
                 }
                 next = try JSONDecoder().decode(DeviceMapping.self, from: data)
                 guard next.uid == uid, next.device == device else {
@@ -919,6 +927,22 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         let saved = try JSONDecoder().decode(DeviceMapping.self, from: Data(contentsOf: url))
         precondition(saved.controls[0].shortcut == nil)
         precondition(saved.controls[1].shortcut == initial.controls[1].shortcut)
+    }
+
+    func verifyReservedCondition() throws {
+        let url = directory.appendingPathComponent("device-42.json")
+        let data = Data("""
+        {"version":1,"device":"Future MIDI","uid":42,"controls":[
+            {"label":"Conditional pad","bytes":[144,1,127],"shortcut":{"key":"space","mods":[]},
+             "condition":{"held":"Modifier pad"}}
+        ]}
+        """.utf8)
+        try data.write(to: url)
+        load(device: "Future MIDI", uid: 42)
+        precondition(mapping == nil && file == nil)
+        precondition(status.stringValue.contains("Composite gesture conditions"))
+        let afterLoad = try Data(contentsOf: url)
+        precondition(afterLoad == data)
     }
 
     func verifyMappingEditor(_ initial: DeviceMapping) throws {

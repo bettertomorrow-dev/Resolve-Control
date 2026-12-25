@@ -202,6 +202,17 @@ or 1), `modulus` and `maxDelta`. The two directions share position and limits.
 The first position establishes a baseline. Steps larger than the limit
 update that baseline without firing a shortcut.
 
+#### Reserved composite condition
+
+A future contract version may add an optional `condition` to a gesture. The
+gesture's existing `bytes` identify the primary action. The condition would
+reference another hardware action whose held state must be active. A file that
+uses this field must declare a newer contract version once one defines its
+syntax and behavior. Omit `condition` from version 1 files.
+
+This release rejects a file that contains `condition` before Mapper or the Lua preview can use its shortcuts. The file stays intact. The existing
+`whileHeld` field still handles previously saved jog-touch mappings.
+
 `mapping-preview.lua` validates the whole directory and listens in Hammerspoon
 with `dofile(pathToPreview).start(pathToMappings)`. Keep the returned module
 and call `stop()` when done. Restart to reload files. The dry preview uses
