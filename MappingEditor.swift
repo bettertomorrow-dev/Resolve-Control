@@ -1,5 +1,6 @@
 import AppKit
 import CoreMIDI
+import CoreServices
 import ApplicationServices
 
 struct MappingShortcut: Codable, Equatable {
@@ -580,6 +581,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         guard confirm.runModal() == .alertFirstButtonReturn else { return }
         let accessibilityGranted = AXIsProcessTrusted()
         if !accessibilityGranted {
+            _ = LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
             let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
         }

@@ -49,8 +49,7 @@ It shows the available revision and asks before building. Updates leave
 
 macOS may ask for Accessibility again after an update because each build is
 signed locally with an ad-hoc signature. Enable the bridge to show the macOS
-permission prompt. If the permission is stale, select the updated
-bundle at `mappings/.app/Resolve Control.app` inside your installation in
+permission prompt. Grant access to **Resolve Control** in
 **System Settings → Privacy & Security → Accessibility**, then enable the
 bridge again.
 

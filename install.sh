@@ -102,11 +102,14 @@ build() {
 }
 
 installed_bundle() {
-  local bundle="$root/mappings/.app/$app_name"
-  if [[ ! -e "$bundle" && -e "$root/mappings/.app/$legacy_app_name" ]]; then
-    bundle="$root/mappings/.app/$legacy_app_name"
+  local canonical="$root/$app_name"
+  if [[ -d "$canonical" && ! -L "$canonical" ]]; then
+    print -r -- "$canonical"
+  elif [[ -d "$root/mappings/.app/$app_name" ]]; then
+    print -r -- "$root/mappings/.app/$app_name"
+  else
+    print -r -- "$root/mappings/.app/$legacy_app_name"
   fi
-  print -r -- "$bundle"
 }
 
 require_app_closed() {
@@ -169,18 +172,26 @@ stage=
 lock=
 backup=
 updater_backup=
+launcher_backup=
 live_app=
+canonical_app=
 cleanup() {
-  if [[ -n "$backup" || -n "$updater_backup" ]] &&
+  if [[ -n "$backup" || -n "$updater_backup" || -n "$launcher_backup" ]] &&
      [[ "$(git -C "$source_dir" rev-parse HEAD 2>/dev/null)" == "$target" ]]; then
-    backup= updater_backup=
+    backup= updater_backup= launcher_backup=
   fi
   if [[ -n "$updater_backup" && -e "$updater_backup" ]]; then
     mv -f -- "$updater_backup" "$root/update.sh" || return
   fi
   if [[ -n "$backup" && -e "$backup" ]]; then
-    if [[ -e "$live_app" ]]; then mv "$live_app" "$stage/rejected.app" || return; fi
+    if [[ "$live_app" != "$canonical_app" && -L "$live_app" ]]; then
+      rm -- "$live_app" || return
+    fi
+    if [[ -e "$canonical_app" ]]; then mv "$canonical_app" "$stage/rejected.app" || return; fi
     mv "$backup" "$live_app" || return
+  fi
+  if [[ -n "$launcher_backup" && -L "$launcher_backup" ]]; then
+    mv -h "$launcher_backup" "$canonical_app" || return
   fi
   if [[ -n "$stage" ]]; then rm -rf -- "$stage"; fi
   if [[ -n "$lock" ]]; then rmdir "$lock"; fi
@@ -192,6 +203,7 @@ trap 'exit 143' TERM
 if [[ "$mode" == update.sh ]]; then
   source_dir="$root/source"
   live_app=$(installed_bundle)
+  canonical_app="$root/$app_name"
   [[ -d "$source_dir/.git" && -d "$live_app" ]] || die 'Installation is incomplete.'
   mkdir "$root/.update-lock" || die 'Another update is running or left a lock.'
   lock="$root/.update-lock"
@@ -229,16 +241,25 @@ if [[ "$mode" == update.sh ]]; then
     die 'Source changed during the build. Rerun the updater.'
   require_app_closed
   cp -p -- "$root/update.sh" "$stage/previous-updater" || die 'Could not back up the updater.'
+  if [[ "$live_app" != "$canonical_app" && ( -e "$canonical_app" || -L "$canonical_app" ) ]]; then
+    [[ -L "$canonical_app" && "${canonical_app:A}" == "${live_app:A}" ]] ||
+      die 'The new app path is occupied.'
+    launcher_backup="$stage/previous-launcher"
+    mv -h "$canonical_app" "$launcher_backup" || die 'Could not back up the app shortcut.'
+  fi
   backup="$stage/previous.app"
   mv "$live_app" "$backup" || die 'Could not back up the app.'
-  mv "$stage/new.app" "$live_app" || die 'Could not replace the app.'
+  mv "$stage/new.app" "$canonical_app" || die 'Could not replace the app.'
+  if [[ "$live_app" != "$canonical_app" ]]; then
+    ln -s "../../$app_name" "$live_app" || die 'Could not preserve shortcuts to the previous app path.'
+  fi
   updater_backup="$stage/previous-updater"
   mv -f -- "$stage/new-updater" "$root/update.sh" || die 'Could not replace the updater.'
   git -C "$source_dir" merge --ff-only --no-overwrite-ignore "$target" || die 'Could not update the source checkout.'
-  backup= updater_backup=
+  backup= updater_backup= launcher_backup=
   print "Updated to $target."
-  /usr/bin/open -n "$live_app" ||
-    print -ru2 -- "Update installed. Open $live_app manually to launch it."
+  /usr/bin/open -n "$canonical_app" ||
+    print -ru2 -- "Update installed. Open $canonical_app manually to launch it."
   exit 0
 fi
 
@@ -262,9 +283,8 @@ mkdir -p "${root:h}"
 stage=$(mktemp -d "${root:h}/.resolve-control.XXXXXXXX")
 git clone --no-checkout --branch main -- "$repo" "$stage/source"
 git -C "$stage/source" checkout --detach "$ref"
-mkdir -p "$stage/mappings/.app"
-build "$stage/source" "$stage/mappings/.app/$app_name" || die 'Mapper build or self-test failed.'
-ln -s "mappings/.app/$app_name" "$stage/$app_name"
+mkdir -p "$stage/mappings"
+build "$stage/source" "$stage/$app_name" || die 'Mapper build or self-test failed.'
 [[ -f "$stage/source/install.sh" && ! -L "$stage/source/install.sh" ]] ||
   die 'The selected revision does not contain an installer file.'
 cp -- "$stage/source/install.sh" "$stage/update.sh"
@@ -278,7 +298,7 @@ print -r -- "Installed: $root"
 offer_shortcut
 print 'For bridge setup and Accessibility, see source/README.md. Bridge activation is manual.'
 if confirm 'Open Resolve Control now? [y/N]' no; then
-  /usr/bin/open "$root/mappings/.app/$app_name"
+  /usr/bin/open "$root/$app_name"
 fi
 exit 0
 }
