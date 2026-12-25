@@ -20,3 +20,15 @@
 - Route more than one selected input in the native bridge.
 - Compare a local legacy mapping copy against the original on physical hardware.
 - Verify Accessibility and shortcut delivery on a copied Resolve timeline.
+
+## MIDI Mapper updater menu
+
+- Add **Check for Updates…** to the app menu after verifying the combined
+  installer and Mapper release. Run the sibling `update.sh --check` off the
+  main thread and show the result in Mapper.
+- When an update is available, show the version from the updater details and
+  ask for approval. Pass the approved revision to `--apply`. Stop the bridge,
+  quit Mapper and let the staged updater reopen the installed app.
+- Verify latest, available, cancelled and failed updates. Check that the
+  updater reports a failure even after the old Mapper has quit, and that an
+  update keeps local mappings and can reopen the app.

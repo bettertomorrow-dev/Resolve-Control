@@ -177,6 +177,19 @@ struct MIDIChannelMessages {
         return messages
     }
 }
+func mappingsDirectory(for app: URL) -> URL {
+    let parent = app.resolvingSymlinksInPath().deletingLastPathComponent()
+    let grandparent = parent.deletingLastPathComponent()
+    if parent.lastPathComponent == ".app", grandparent.lastPathComponent == "mappings" {
+        return grandparent
+    }
+    if parent.lastPathComponent == ".scratch" {
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Resolve Control Prototype/mappings")
+    }
+    return parent.appendingPathComponent("mappings")
+}
+
 final class FlippedDocument: NSView {
     override var isFlipped: Bool { true }
 }
@@ -187,13 +200,7 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let index = arguments.firstIndex(of: "--mappings-directory"), arguments.indices.contains(index + 1) {
             return URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
         }
-        let app = Bundle.main.bundleURL
-        let parent = app.deletingLastPathComponent()
-        if parent.lastPathComponent == ".scratch" {
-            return FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support/Resolve Control Prototype/mappings")
-        }
-        return parent.appendingPathComponent("mappings")
+        return mappingsDirectory(for: Bundle.main.bundleURL)
     }())
     var client: MIDIClientRef = 0
     var port: MIDIPortRef = 0
@@ -695,7 +702,14 @@ if CommandLine.arguments.contains("--self-test") {
     } catch is MappingError {}
     let afterConflict = try Data(contentsOf: output)
     precondition(afterConflict == original)
-    print("Mapping JSON round-trip and invalid-write preservation OK.")
+    let installedMappings = directory.appendingPathComponent("install/mappings", isDirectory: true)
+    let installedBundle = installedMappings.appendingPathComponent(".app/MIDI Mapper.app", isDirectory: true)
+    try FileManager.default.createDirectory(at: installedBundle, withIntermediateDirectories: true)
+    let launcher = directory.appendingPathComponent("install/MIDI Mapper.app")
+    try FileManager.default.createSymbolicLink(at: launcher, withDestinationURL: installedBundle)
+    precondition(mappingsDirectory(for: launcher).path == installedMappings.resolvingSymlinksInPath().path)
+    precondition(mappingsDirectory(for: installedBundle).path == installedMappings.resolvingSymlinksInPath().path)
+    print("Mapping JSON round-trip, invalid-write preservation and installed paths OK.")
 
     let touch = MappingControl(label: "Touch", bytes: [144, 9, 127], release: [128, 9, 0],
                                shortcut: MappingShortcut(key: "k", mods: []))
