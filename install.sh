@@ -81,6 +81,31 @@ installed_bundle() {
   fi
 }
 
+validate_installation() {
+  local root=$1 live_app=$2 source_dir="$1/source"
+  [[ -d "$source_dir/.git" && ! -L "$source_dir" && ! -L "$source_dir/.git" &&
+     -f "$source_dir/install.sh" && -x "$source_dir/MIDI Mapper.command" &&
+     -d "$root/mappings" && ! -L "$root/mappings" && "${live_app:A}" == "$live_app" &&
+     -x "$live_app/Contents/MacOS/ResolveControl" &&
+     "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$live_app/Contents/Info.plist" 2>/dev/null)" == io.github.bettertomorrow-dev.resolve-control ]] ||
+    { print -u2 'Folder occupied or installation incomplete. Choose an empty folder or a valid Resolve Control installation.'; return 1; }
+  [[ "$(git -C "$source_dir" remote get-url --all origin)" == "$repo" ]] ||
+    { print -u2 'Source origin does not match the Resolve Control repository.'; return 1; }
+}
+
+shortcut_root() {
+  local shortcut="$HOME/Applications/$app_name"
+  [[ -L "$shortcut" && -d "$shortcut" ]] || return 1
+  local bundle=${shortcut:A}
+  local root=${bundle:h}
+  if [[ "$root" == */mappings/.app ]]; then
+    root=${root:h:h}
+  fi
+  [[ "$(installed_bundle)" == "$bundle" ]] || return 1
+  validate_installation "$root" "$bundle" || return 1
+  print -r -- "$root"
+}
+
 require_app_closed() {
   local processes command
   local executable_dir="${live_app:A}/Contents/MacOS"
@@ -108,8 +133,10 @@ offer_shortcut() {
 }
 
 if [[ -z "$destination" ]] && ! $dry_run; then
-  printf 'Installation folder [%s/Resolve Control] (enter . for this folder): ' "$HOME"
+  suggested=$(shortcut_root 2>/dev/null) || suggested="$HOME/Resolve Control"
+  printf 'Installation folder [%s] (enter . for this folder): ' "$suggested"
   IFS= read -r destination || exit 0
+  destination=${destination:-"$suggested"}
 fi
 destination=${destination:-"$HOME/Resolve Control"}
 if [[ "$destination" == '~/'* ]]; then destination="$HOME/${destination#\~/}"; fi
@@ -167,14 +194,7 @@ if (( ${#contents} )); then
   live_app=$(installed_bundle)
   canonical_app="$root/$app_name"
   [[ -z "$ref" ]] || die 'Pinned installs require an empty folder.'
-  [[ -d "$source_dir/.git" && ! -L "$source_dir" && ! -L "$source_dir/.git" &&
-     -f "$source_dir/install.sh" && -x "$source_dir/MIDI Mapper.command" &&
-     -d "$root/mappings" && ! -L "$root/mappings" && "${live_app:A}" == "$live_app" &&
-     -x "$live_app/Contents/MacOS/ResolveControl" &&
-     "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$live_app/Contents/Info.plist" 2>/dev/null)" == io.github.bettertomorrow-dev.resolve-control ]] ||
-    die 'Folder occupied or installation incomplete. Choose an empty folder or a valid Resolve Control installation.'
-  [[ "$(git -C "$source_dir" remote get-url --all origin)" == "$repo" ]] ||
-    die 'Source origin does not match the Resolve Control repository.'
+  validate_installation "$root" "$live_app" || exit 1
   print -r -- "Update: $root"
   mkdir "$root/.update-lock" || die 'Another update is running or left a lock.'
   lock="$root/.update-lock"

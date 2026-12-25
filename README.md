@@ -18,7 +18,9 @@ Quit Resolve Control if it is running. Paste this command into Terminal for both
 curl -fsSL https://raw.githubusercontent.com/bettertomorrow-dev/Resolve-Control/main/install.sh | zsh
 ```
 
-Press Return to use `~/Resolve Control`, or enter your installation folder.
+The installer follows the shortcut in `~/Applications` to suggest a verified
+installation folder. Otherwise it suggests `~/Resolve Control`. Press Return
+to accept the suggested folder, or type the path to your installation.
 For a new installation, review the commit and path and press Return. The
 installer builds locally and offers a shortcut in `~/Applications`. No sudo
 is needed. For an existing installation, review the changes and type `y`
