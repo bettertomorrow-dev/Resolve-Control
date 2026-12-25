@@ -132,23 +132,96 @@ func deviceName(_ source: MIDIEndpointRef) -> String {
     return MIDIObjectGetStringProperty(source, kMIDIPropertyDisplayName, &name) == noErr
         ? (name?.takeRetainedValue() as String? ?? "") : ""
 }
-func traktorSources() -> [MIDIEndpointRef] {
-    (0..<MIDIGetNumberOfSources()).map(MIDIGetSource).filter { deviceName($0).localizedCaseInsensitiveContains("Traktor Kontrol S2") }
+struct MIDIInputChoice: Equatable {
+    let uid: Int32
+    let name: String
 }
+
+func availableMIDIInputs() -> [(MIDIInputChoice, MIDIEndpointRef)] {
+    let sources = (0..<MIDIGetNumberOfSources()).map(MIDIGetSource)
+    let choices = sources.compactMap { endpoint -> (MIDIInputChoice, MIDIEndpointRef)? in
+        var uid: Int32 = 0
+        let name = deviceName(endpoint)
+        guard !name.isEmpty, MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uid) == noErr,
+              uid != 0 else { return nil }
+        return (MIDIInputChoice(uid: uid, name: name), endpoint)
+    }
+    let byUID = Dictionary(grouping: choices, by: { $0.0.uid })
+    return choices.filter { byUID[$0.0.uid]?.count == 1 }
+}
+
+struct MIDIChannelMessages {
+    private var running: UInt8?
+    private var data: [UInt8] = []
+    private var remaining = 0
+
+    mutating func read(_ bytes: [UInt8]) -> [[UInt8]] {
+        var messages: [[UInt8]] = []
+        for byte in bytes {
+            if byte >= 0xF8 { continue }
+            if byte >= 0x80 {
+                data.removeAll(keepingCapacity: true)
+                running = byte < 0xF0 ? byte : nil
+                remaining = 0
+                continue
+            }
+            guard let running else { continue }
+            if remaining == 0 { remaining = (0xC0..<0xE0).contains(running) ? 1 : 2 }
+            data.append(byte)
+            remaining -= 1
+            if remaining == 0 {
+                messages.append([running] + data)
+                data.removeAll(keepingCapacity: true)
+            }
+        }
+        return messages
+    }
+}
+struct MapperInstallation {
+    let root: URL
+
+    init(bundleURL: URL) {
+        let bundle = bundleURL.resolvingSymlinksInPath()
+        let parent = bundle.deletingLastPathComponent()
+        let grandparent = parent.deletingLastPathComponent()
+        // The installer can keep the real bundle in mappings/.app to move it with its data.
+        if parent.lastPathComponent == ".app", grandparent.lastPathComponent == "mappings" {
+            root = grandparent.deletingLastPathComponent()
+        } else {
+            root = parent
+        }
+    }
+
+    var mappings: URL { root.appendingPathComponent("mappings", isDirectory: true) }
+    var updater: URL { root.appendingPathComponent("update.sh", isDirectory: false) }
+}
+
 final class FlippedDocument: NSView {
     override var isFlipped: Bool { true }
 }
 final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let recorder = Recorder()
+    lazy var editor = MappingEditor(directory: {
+        let arguments = CommandLine.arguments
+        if let index = arguments.firstIndex(of: "--mappings-directory"), arguments.indices.contains(index + 1) {
+            return URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
+        }
+        return MapperInstallation(bundleURL: Bundle.main.bundleURL).mappings
+    }())
     var client: MIDIClientRef = 0
     var port: MIDIPortRef = 0
     var source: MIDIEndpointRef = 0
+    var connectionSerial = 0
+    var chosenInput: MIDIInputChoice?
+    var choices: [(MIDIInputChoice, MIDIEndpointRef)] = []
+    var channelMessages = MIDIChannelMessages()
     var midiError: OSStatus = 0
     var spaceHeld = false
     var monitor: Any?
     var refresh: Timer?
     var map = SignalMap()
     var fileError = false
+    var recorderLoaded = false
     var conflicts: [String] = []
     var renderedCount = -1
     let win = NSWindow(contentRect: NSRect(x:0,y:0,width:650,height:510), styleMask:[.titled,.closable,.miniaturizable,.resizable], backing:.buffered,defer:false)
@@ -190,7 +263,12 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let title = NSTextField(labelWithString: "Traktor MIDI Mapper")
+        if CommandLine.arguments.contains("--mapping-demo") {
+            do { try editor.showDemo() }
+            catch { NSApp.presentError(error) }
+            return
+        }
+        let title = NSTextField(labelWithString: "MIDI Signal Recorder")
         title.font = .systemFont(ofSize: 23, weight: .semibold)
         let instructions = NSTextField(wrappingLabelWithString: "Hold Space or click Start Recording. Use one control on the Traktor, then release Space or click Stop Recording. Label the signals you want to keep and click Save Signals.")
         status.font = .systemFont(ofSize: 13, weight: .medium)
@@ -222,13 +300,13 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
             signalList.widthAnchor.constraint(equalTo:recordList.widthAnchor),
             savedList.widthAnchor.constraint(equalTo:recordList.widthAnchor)
         ])
-        loadSaved()
         record.target = self; record.action = #selector(toggle)
         save.target = self; save.action = #selector(saveSignals)
         clear.target = self; clear.action = #selector(clearCurrentRecording)
         clear.isEnabled = false
         let reveal = NSButton(title:"Show JSON",target:self,action:#selector(showFile))
-        let buttons = NSStackView(views:[record,save,clear,reveal])
+        let edit = NSButton(title:"Controls & Mappings",target:self,action:#selector(showMappings))
+        let buttons = NSStackView(views:[record,save,clear,reveal,edit])
         buttons.spacing = 12
         history.textColor = .secondaryLabelColor
         let box = NSStackView(views:[title,status,instructions,buttons,note,scroll,history])
@@ -247,15 +325,15 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
             history.widthAnchor.constraint(equalTo:box.widthAnchor),
             note.widthAnchor.constraint(equalTo:box.widthAnchor)
         ])
-        win.contentView = view; win.title = "Traktor MIDI Mapper"; win.delegate = self
+        win.contentView = view; win.title = "MIDI Signal Recorder"; win.delegate = self
+        win.isReleasedWhenClosed = false
         win.contentMinSize = NSSize(width:560,height:410)
         win.collectionBehavior.insert(.fullScreenPrimary)
         win.setContentSize(NSSize(width:760,height:570))
         view.layoutSubtreeIfNeeded()
         resizeDocument()
-        win.center(); win.makeKeyAndOrderFront(nil)
+        win.center()
         NSApp.activate(ignoringOtherApps:true)
-        win.makeFirstResponder(nil)
         monitor = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.keyUp]) { [weak self] event in
             guard let self, event.window === self.win, event.keyCode == 49 else { return event }
             if event.type == .keyUp, self.spaceHeld {
@@ -269,9 +347,10 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             return event
         }
-        midiError = MIDIClientCreateWithBlock("Traktor MIDI Mapper" as CFString, &client) { _ in }
+        midiError = MIDIClientCreateWithBlock("Resolve Control" as CFString, &client) { _ in }
         if midiError == noErr {
-            midiError = MIDIInputPortCreateWithBlock(client, "Traktor input" as CFString, &port) { [weak self] list,_ in
+            midiError = MIDIInputPortCreateWithBlock(client, "MIDI input" as CFString, &port) { [weak self] list, connection in
+                let serial = connection.map { Int(bitPattern: $0) } ?? 0
                 let receivedAt = Date()
                 let offset = MemoryLayout<MIDIPacketList>.offset(of: \MIDIPacketList.packet) ?? 4
                 var packet = UnsafeRawPointer(list).advanced(by: offset).assumingMemoryBound(to: MIDIPacket.self)
@@ -282,31 +361,56 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     packet = UnsafePointer(MIDIPacketNext(packet))
                 }
                 DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.source != 0, self.connectionSerial == serial else { return }
                     self.receive(batch, at: receivedAt)
                 }
             }
         }
+        editor.deviceChanged = { [weak self] index in
+            guard let self else { return }
+            let requested = index > 0 && index <= self.choices.count ? self.choices[index - 1].0 : nil
+            if requested != self.chosenInput && self.editor.prepareDeviceChange() {
+                self.chosenInput = requested
+            }
+            self.tick()
+        }
         tick()
+        editor.show(source: source)
         refresh = Timer.scheduledTimer(withTimeInterval:0.16,repeats:true) { [weak self] _ in self?.tick() }
     }
     func tick() {
-        let available = midiError == noErr ? traktorSources().first ?? 0 : 0
+        choices = midiError == noErr ? availableMIDIInputs() : []
+        let index = choices.firstIndex { $0.0 == chosenInput }
+        let available = index.map { choices[$0].1 } ?? 0
+        editor.updateDevices([chosenInput != nil && index == nil ? "Selected device unavailable" : "Choose MIDI Device"]
+            + choices.map { $0.0.name }, selection: index.map { $0 + 1 } ?? 0)
         if available != source {
             if recorder.started != nil { finish() }
-            if source != 0 { MIDIPortDisconnectSource(port,source) }
+            if source != 0 { MIDIPortDisconnectSource(port, source) }
+            channelMessages = MIDIChannelMessages()
+            connectionSerial += 1
             source = available
-            if source != 0, MIDIPortConnectSource(port,source,nil) != noErr { source = 0 }
+            if source != 0,
+               MIDIPortConnectSource(port, source, UnsafeMutableRawPointer(bitPattern: connectionSerial)) != noErr {
+                source = 0
+            }
+            editor.connect(source)
         }
+        editor.bridge.focusChanged()
         status.stringValue = midiError != noErr ? "CoreMIDI error \(midiError)" :
-            source == 0 ? "Traktor not found. Hold the left FLX button while connecting it." : "Connected: \(deviceName(source))"
+            source == 0 ? "Choose a MIDI input in Resolve Control." : "Connected: \(deviceName(source))"
         updateDraft()
         record.isEnabled = source != 0 || recorder.started != nil
         save.isEnabled = recorder.started == nil && recorder.count > 0 && !fileError
     }
 
     func receive(_ batch: [[UInt8]], at time: Date) {
-        for bytes in batch { recorder.receive(bytes, at: time) }
+        for bytes in batch {
+            recorder.receive(bytes, at: time)
+            if source != 0 {
+                for message in channelMessages.read(bytes) { editor.receive(message) }
+            }
+        }
         updateDraft()
     }
 
@@ -445,6 +549,16 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
             note.stringValue = "Could not save the signal map. \(error.localizedDescription)"
         }
     }
+    @objc func showRecorder() {
+        if !recorderLoaded {
+            loadSaved()
+            recorderLoaded = true
+        }
+        win.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func showMappings() { editor.show(source: source) }
+
     @objc func showFile() {
         if FileManager.default.fileExists(atPath:file.path) {
             NSWorkspace.shared.activateFileViewerSelecting([file])
@@ -460,8 +574,15 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
         finish()
         return true
     }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        editor.confirmLeaving() ? .terminateNow : .terminateCancel
+    }
+    func applicationWillTerminate(_ notification: Notification) { editor.stopBridge() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { true }
 }
+@main
+struct MapperMain {
+static func main() throws {
 if CommandLine.arguments.contains("--self-test") {
     _ = NSApplication.shared
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -575,6 +696,113 @@ if CommandLine.arguments.contains("--self-test") {
     precondition(conflictMapper.map.signals == [SavedSignal(bytes: press, label: "First")])
     precondition(conflictMapper.history.stringValue.contains("“First”. New label: “Second”"))
     print("Migration, conflict reporting, save/merge, live editable rows and clearing OK.")
+
+    let shortcut = MappingShortcut(key: "space", mods: [])
+    let control = MappingControl(label: "Pad", bytes: press, shortcut: shortcut)
+    var config = DeviceMapping(device: "Synthetic MIDI", uid: 123, controls: [control])
+    let output = directory.appendingPathComponent("mappings/device-123.json")
+    try config.write(to: output)
+    let original = try Data(contentsOf: output)
+    let loaded = try DeviceMapping.read(original, version: 2)
+    try loaded.validate()
+    precondition(loaded.controls[0].bytes == press)
+    config.controls.append(MappingControl(label: "Duplicate", bytes: press,
+        shortcut: MappingShortcut(key: "a", mods: [])))
+    do {
+        try config.write(to: output)
+        preconditionFailure("Conflicting write succeeded")
+    } catch is MappingError {}
+    let afterConflict = try Data(contentsOf: output)
+    precondition(afterConflict == original)
+    let installRoot = directory.appendingPathComponent("Custom Resolve Control", isDirectory: true)
+    let applications = directory.appendingPathComponent("User Applications", isDirectory: true)
+    try FileManager.default.createDirectory(at: applications, withIntermediateDirectories: true)
+    let bundleName = "Resolve Control.app"
+    let directBundle = installRoot.appendingPathComponent(bundleName, isDirectory: true)
+    let hiddenBundle = installRoot.appendingPathComponent("mappings/.app/\(bundleName)", isDirectory: true)
+    let installLauncher = installRoot.appendingPathComponent("Hidden Mapper.app")
+    let applicationLauncher = applications.appendingPathComponent(bundleName)
+    try FileManager.default.createDirectory(at: directBundle, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: hiddenBundle, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: installLauncher, withDestinationURL: hiddenBundle)
+    try FileManager.default.createSymbolicLink(at: applicationLauncher, withDestinationURL: directBundle)
+    let chainedLauncher = applications.appendingPathComponent("Hidden Mapper.app")
+    try FileManager.default.createSymbolicLink(at: chainedLauncher, withDestinationURL: installLauncher)
+    for bundle in [directBundle, hiddenBundle, applicationLauncher, chainedLauncher] {
+        let installation = MapperInstallation(bundleURL: bundle)
+        let expected = installRoot.resolvingSymlinksInPath()
+        precondition(installation.root.path == expected.path)
+        precondition(installation.mappings.path == expected.appendingPathComponent("mappings").path)
+        precondition(installation.updater.path == expected.appendingPathComponent("update.sh").path)
+    }
+    print("Mapping JSON round-trip, invalid-write preservation and installed paths OK.")
+
+    let touch = MappingControl(label: "Touch", bytes: [144, 9, 127], release: [128, 9, 0],
+                               shortcut: MappingShortcut(key: "k", mods: []))
+    let rotation = MappingControl(label: "Jog", bytes: [176, 10, 1], whileHeld: touch.label,
+                                  shortcut: MappingShortcut(key: "l", mods: []))
+    let wrapped = MappingControl(label: "Wrap", bytes: [176, 12], shortcut: MappingShortcut(key: "right", mods: []),
+                                wrap: WrappedJog(direction: 1, modulus: 128, maxDelta: 4))
+    let legacyMapping = DeviceMapping(device: "Synthetic MIDI", uid: 123, controls: [control, touch, rotation, wrapped])
+    try MappingEditor(directory: directory).verifyLegacyImport(legacyMapping)
+    print("JSON v2: v1 imports into a separate file with stable IDs and original bytes preserved.")
+    let bridgeFile = directory.appendingPathComponent("bridge-test.json")
+    try legacyMapping.write(to: bridgeFile)
+    let bridgeMap = try DeviceMapping.read(Data(contentsOf: bridgeFile), version: 2)
+    try MappingEditor(directory: directory).verifyStagedSaving(bridgeMap)
+    try MappingEditor(directory: directory).verifyPhysicalControls(bridgeMap)
+    try MappingEditor(directory: directory).verifyDeviceIsolation()
+    MappingEditor(directory: directory).verifyColumnResizing()
+    print("Both tables keep user-adjusted widths on window resize; action columns stay fixed.")
+    print("Device isolation: switch, discover, assign, save and reopen independent overlapping input and shortcut OK.")
+    try MappingEditor(directory: directory).verifyDeviceType(bridgeMap)
+    print("JSON v2: MIDI type round-trip, private untyped fixture and unsupported type rejection OK.")
+    try MappingEditor(directory: directory).verifyReservedCondition()
+    print("JSON contract: reserved composite condition rejected without changing the file.")
+    let testedEditor = MappingEditor(directory: directory)
+    try testedEditor.verifyMappingEditor(bridgeMap)
+    if let capturePath = ProcessInfo.processInfo.environment["RESOLVE_CONTROL_TEST_SCREENSHOTS"] {
+        try testedEditor.captureTestTabs(to: URL(fileURLWithPath: capturePath))
+    }
+    print("Mappings: shortcut capture, retry, apply, cancel, label preservation, save and reopen OK.")
+    print("MIDI Controls: discovery, note release variants, three-row recency, scoped Detect and reload OK.")
+    print("Device Save: window title, staged removal, touch hold, disconnect and failed-write recovery OK.")
+    var target: pid_t? = nil
+    var emitted: [String] = []
+    let bridge = MappingBridge(target: { target }, deliver: { shortcut, down, pid in
+        emitted.append("\(shortcut.key) \(down ? "down" : "up") \(pid)")
+    })
+    bridge.receive(press, mapping: bridgeMap)
+    bridge.arm()
+    bridge.receive(press, mapping: bridgeMap)
+    precondition(emitted.isEmpty)
+    target = 22
+    bridge.receive(press, mapping: bridgeMap)
+    bridge.receive(rotation.bytes, mapping: bridgeMap)
+    bridge.receive(touch.bytes, mapping: bridgeMap)
+    bridge.receive(touch.bytes, mapping: bridgeMap)
+    bridge.receive(rotation.bytes, mapping: bridgeMap)
+    target = nil
+    bridge.focusChanged()
+    target = 23
+    bridge.receive(rotation.bytes, mapping: bridgeMap)
+    bridge.receive(touch.bytes, mapping: bridgeMap)
+    bridge.receive([128, 9, 0], mapping: bridgeMap)
+    bridge.receive([176, 12, 127], mapping: bridgeMap)
+    bridge.receive([176, 12, 1], mapping: bridgeMap)
+    bridge.receive(touch.bytes, mapping: bridgeMap)
+    bridge.stop()
+    bridge.receive(press, mapping: bridgeMap)
+    precondition(emitted == [
+        "space down 22", "space up 22", "k down 22", "l down 22", "l up 22", "k up 22",
+        "k down 23", "k up 23", "right down 23", "right up 23", "right down 23", "right up 23",
+        "k down 23", "k up 23",
+    ])
+    var parser = MIDIChannelMessages()
+    precondition(parser.read([144, 9]) == [])
+    precondition(parser.read([0xF8, 127, 9, 0, 176, 10, 1]) == [[144, 9, 127], [144, 9, 0], [176, 10, 1]])
+    precondition(parser.read([0xF0, 4, 10, 0xF7, 9, 0, 128, 3, 0]) == [[128, 3, 0]])
+    print("Native bridge: opt-in, focus, touch, wrapped jog, stop and packet parsing OK.")
 } else {
     let app = NSApplication.shared
     let delegate = Mapper()
@@ -584,7 +812,10 @@ if CommandLine.arguments.contains("--self-test") {
     let item = NSMenuItem()
     menu.addItem(item)
     let appMenu = NSMenu()
-    appMenu.addItem(withTitle:"Quit MIDI Mapper",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+    let recorderItem = NSMenuItem(title: "Signal Recorder", action: #selector(Mapper.showRecorder), keyEquivalent: "")
+    recorderItem.target = delegate
+    appMenu.addItem(recorderItem)
+    appMenu.addItem(withTitle:"Quit Resolve Control",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
     item.submenu = appMenu
     let editItem = NSMenuItem()
     let editMenu = NSMenu(title:"Edit")
@@ -602,4 +833,7 @@ if CommandLine.arguments.contains("--self-test") {
     menu.addItem(viewItem)
     app.mainMenu = menu
     app.run()
+}
+
+}
 }
