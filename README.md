@@ -23,8 +23,8 @@ installation folder. Otherwise it suggests `~/Resolve Control`. Press Return
 to accept the suggested folder, or type the path to your installation.
 For a new installation, review the commit and path and press Return. The
 installer builds locally and offers a shortcut in `~/Applications`. No sudo
-is needed. For an existing installation, review the changes and type `y`
-to update. An occupied folder without a matching installation is rejected.
+is needed. For an existing installation, review the changes and press Return
+to update or type `n` to cancel. An occupied folder without a matching installation is rejected.
 
 ## Map a control and test it in Resolve
 

@@ -34,7 +34,7 @@ set timeout 5
 # A short terminal forces Git's default less pager to stop on the changelog.
 spawn /bin/zsh -c {stty rows 5 columns 80; exec /bin/zsh "$1" --destination "$2"} zsh $env(UPDATER_TEST_SCRIPT) $env(UPDATER_TEST_ROOT)
 expect {
-    -exact {Build and install this update? [y/N]} { send "n\r" }
+    -exact {Build and install this update? [Y/n]} { send "n\r" }
     timeout { puts stderr "Update confirmation did not appear without pager input."; exit 1 }
     eof { puts stderr "Updater exited before confirmation."; exit 1 }
 }

@@ -211,7 +211,8 @@ if (( ${#contents} )); then
   git --no-pager -C "$source_dir" log --oneline "$current..$target"
   print 'Each build has a new ad-hoc signature. After installation, the updater resets Accessibility for Resolve Control only.'
   print 'You must grant access again manually to use the bridge.'
-  confirm 'Build and install this update? [y/N]' no || exit 0
+  [[ -t 0 ]] || die 'Run the update in an interactive Terminal.'
+  confirm 'Build and install this update? [Y/n]' yes || exit 0
   require_app_closed
   stage=$(mktemp -d "$root/.update.XXXXXXXX")
   git clone --quiet --no-checkout -- "$source_dir" "$stage/source"
