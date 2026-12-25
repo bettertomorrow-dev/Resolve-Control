@@ -815,9 +815,6 @@ if CommandLine.arguments.contains("--self-test") {
     let item = NSMenuItem()
     menu.addItem(item)
     let appMenu = NSMenu()
-    let recorderItem = NSMenuItem(title: "Signal Recorder", action: #selector(Mapper.showRecorder), keyEquivalent: "")
-    recorderItem.target = delegate
-    appMenu.addItem(recorderItem)
     appMenu.addItem(withTitle:"Quit Resolve Control",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
     item.submenu = appMenu
     let editItem = NSMenuItem()
