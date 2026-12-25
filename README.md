@@ -52,8 +52,7 @@ and releases any held keys.
 Both tabs use the device selected in the header. Each device has its own file
 in `mappings/`. **Clear Shortcut** keeps the gesture as **Unassigned**.
 **Remove Control…** in **MIDI Controls** removes the control and its assignments
-after confirmation. The event recorder is available under
-**Resolve Control → Signal Recorder**.
+after confirmation.
 
 ## Update
 
