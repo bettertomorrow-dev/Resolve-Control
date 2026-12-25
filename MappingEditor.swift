@@ -372,7 +372,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private var physicalNames: [String] = []
     private var counts: [String: Int] = [:]
     private var recentByDevice: [Int32: [String]] = [:]
-    private var ignoredAddresses = Set<[UInt8]>()
     private let tabs = NSTabView()
     private var detector: CCDetection?
     private var detectionAlert: NSAlert?
@@ -630,7 +629,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     private func selectMapping(for device: MIDIInputChoice?) {
         counts.removeAll()
-        ignoredAddresses.removeAll()
         mapping = nil
         savedMapping = nil
         file = nil
@@ -930,8 +928,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
 
     private func discover(_ bytes: [UInt8]) {
-        guard let address = hardwareAddress(bytes), !ignoredAddresses.contains(address),
-              file != nil, var next = mapping else { return }
+        guard let address = hardwareAddress(bytes), file != nil, var next = mapping else { return }
         let matches = next.controls.filter { hardwareAddress($0.bytes) == address }
         let control: MappingControl
         if let existing = matches.first {
@@ -1145,15 +1142,15 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     private func stageRemoval(named name: String) {
         guard var next = mapping else { return }
-        let removed = Set(next.controls.filter { $0.physicalName == name }.map(\.id))
+        let gestures = next.controls.filter { $0.physicalName == name }
+        let removed = Set(gestures.map(\.id))
         next.controls.removeAll { $0.physicalName == name }
         if next.controls.contains(where: { $0.whileHeld.map(removed.contains) ?? false }) {
             status.stringValue = "Another control uses this touch condition. Remove that control first."
             return
         }
-        let removedAddresses = mapping?.controls.filter { $0.physicalName == name }.compactMap { hardwareAddress($0.bytes) } ?? []
         if stage(next) {
-            ignoredAddresses.formUnion(removedAddresses)
+            for id in Set(gestures.map(\.controlID)) { counts.removeValue(forKey: id) }
             refreshControls()
         }
     }
@@ -1238,8 +1235,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             return saveChanges()
         case .alertThirdButtonReturn:
             mapping = savedMapping
-            ignoredAddresses.removeAll()
-            dirty = false
+                dirty = false
             render()
             status.stringValue = "Changes discarded"
             return true
@@ -1554,10 +1550,19 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         precondition(mapping?.controls[0].id == initial.controls[0].id && mapping?.controls[0].shortcut == nil)
         stageRemoval(named: initial.controls[3].physicalName)
         precondition(!mapping!.controls.contains { $0.id == initial.controls[3].id })
+        stageRename(cc.physicalName, to: "Removed jog")
+        stageRemoval(named: "Removed jog")
+        precondition(counts[cc.controlID] == nil && recentByDevice[initial.uid]?.contains(cc.controlID) != true)
+        for value: UInt8 in [63, 65, 60, 57] { receive([176, 31, value]) }
+        let replacement = mapping!.controls.last!
+        precondition(replacement.controlID != cc.controlID && replacement.physicalName != "Removed jog")
+        precondition(replacement.shortcut == nil && counts[replacement.controlID] == 4)
+        precondition(recentByDevice[initial.uid]?.first == replacement.controlID)
         let saved = saveChanges()
         precondition(saved && !bridge.enabled)
         load(device: initial.device, uid: initial.uid)
-        precondition(mapping?.controls.last?.controlType == .relative)
+        precondition(mapping?.controls.last?.controlType == .controlChange)
+        precondition(mapping?.controls.last?.id == replacement.id && mapping?.controls.last?.shortcut == nil)
         precondition(mapping?.controls[1].controlID == touch.controlID && mapping?.controls[1].id == touch.id)
     }
 
