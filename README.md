@@ -6,20 +6,26 @@ Resolve Control is an experimental macOS project for controlling DaVinci Resolve
 
 Gamepad support and a possible Salai integration are ideas for future exploration.
 
-The demonstrated setup uses the S2 Mk3 in MIDI mode. MIDI Mapper records its events through CoreMIDI. Hammerspoon listens to the same MIDI source independently and sends shortcuts to the active Resolve app. The Mapper window can be closed while editing.
+## Set up MIDI Mapper on a Mac
 
-## Requirements
+1. Install Xcode Command Line Tools if `swiftc` is unavailable.
+2. Connect your MIDI controller. For the Traktor S2 Mk3, hold **left FLX** while connecting USB and look for the green pad flash. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
+3. In the repository folder, run `./"MIDI Mapper.command"`. This builds and opens `.scratch/MIDI Mapper.app` in the same checkout.
+4. Choose your input under **Choose MIDI Device**. Click **Learn**, press a pad, then click **Save Control**. You can enter a name or keep the suggested name.
+5. In **Mappings**, click **Capture Shortcut**, press the keyboard shortcut, then click **Save Mapping**. Press the controller pad again with Mapper focused to check the preview.
+6. On a copied Resolve timeline, close any active Hammerspoon MIDI bridge. In Mapper, click **Enable Resolve Bridge…** and confirm. If macOS asks for Accessibility access, grant it to **MIDI Mapper** and enable the bridge again.
+7. Bring Resolve to the foreground and press the pad. Click **Stop Resolve Bridge** or quit Mapper to end the session.
 
-- A Mac with DaVinci Resolve Free and Hammerspoon with the Lua console and `hs.midi`.
-- Xcode Command Line Tools or Xcode with a working `swiftc` to build MIDI Mapper. [Apple setup](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/)
-- An S2 Mk3 with firmware that supports MIDI mode. The Mapper window looks for a CoreMIDI source named like a Traktor Kontrol S2. Other controllers can be tried through Hammerspoon capture, with compatibility checked per device.
+Mapper sends shortcuts to the foreground Resolve process. It cannot identify the active panel or timeline. A disconnect stops the bridge and releases held keys. Reconnect the same MIDI endpoint, then enable the bridge again. This build routes one selected input at a time. Mapping files remain separate per input.
 
-## Set up on a Mac
+The older event recorder is available under **MIDI Mapper → Signal Recorder**. An existing verified Hammerspoon setup can still use its Lua mapping through the workflow below.
+
+## Existing Hammerspoon setup
 
 1. Open a terminal in the project folder. Run `./"MIDI Mapper.command" --self-test` to build and check Mapper without opening its window.
 2. Hold the **left FLX** button while reconnecting the S2 Mk3 over USB. Look for a brief green flash on the pads. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
 3. Run `./"MIDI Mapper.command"` to open Mapper. Choose **Start Recording**, operate one control, then stop. Label the events and choose **Save Signals** if you want to keep them locally. Some continuous controls appear as a range.
-4. Open **Console** from Hammerspoon's menu when no other MIDI bridge session is active. Run these lines separately. Substitute the absolute path to the Lua file. This leaves your existing `init.lua` intact.
+4. Open **Console** from Hammerspoon's menu when no other MIDI bridge session is active. Run these lines separately. Substitute the absolute path to the Lua file. These console commands leave your existing `init.lua` intact.
 
    ```lua
    resolveMidiTrial = dofile("/absolute/path/to/resolve-midi/resolve-midi.lua")
@@ -43,38 +49,35 @@ The S2 Mk3 setup supplied real MIDI events for the demonstrated workflow. On mac
 
 A clean Mac still needs an end-to-end pass through first launch, permissions, real MIDI capture and shortcut delivery on a copied timeline. Other controllers, macOS versions and physical KVM reconnect behavior are unverified here.
 
-## Controls and Mappings prototype
+## Jog and touch controls
 
-Build and open with `./"MIDI Mapper.command"`, then click **Controls & Mappings**.
-The build places the app at `.scratch/MIDI Mapper.app` in this checkout. Connect one
-Traktor in MIDI mode. In **Controls**, click **Learn**, operate the control, name
-it and click **Save Control**. In **Mappings**, select that control, click **Capture
-Shortcut**, press the shortcut, then click **Save Mapping**. Operate the control
-again with this window focused to see the action. The prototype only displays
-shortcuts.
+Choose **Note release** before learning a release. For a relative jog, learn
+each direction as a separate exact event. For an absolute jog, learn each
+direction with **Wrapped jog · increasing** or **Wrapped jog · decreasing**.
+Use the same modulus and maximum step for both directions.
 
-For a note release, choose **Note release** before learning. For a relative jog,
-learn each direction as a separate exact event. For the right jog, learn its note
-press as **Note touch · hold K**. Learn the two directions with that control
-selected under **Rotation condition**. Use **Mappings** to assign each direction.
-Focus loss or disconnect clears the preview's held state.
+For the right jog, learn its note press as **Note touch · hold K**. Learn both
+relative directions with that control selected under **Rotation condition**.
+Assign each direction in **Mappings**. Touch-up, focus loss, disconnect and Stop
+release K. Returning to Resolve after focus loss requires a fresh touch-down.
 
-Run `open -n ".scratch/MIDI Mapper.app" --args --mapping-demo` after building to see
-a synthetic play press followed by touch, rotation and release. This mode does
-not open MIDI or save files.
+After building, run `open -n ".scratch/MIDI Mapper.app" --args --mapping-demo`
+for a synthetic Play press followed by touch, rotation and release. This mode
+does not open MIDI, write mappings or deliver shortcuts.
 
 ### JSON contract v1
 
 The install layout places `source/`, `mappings/`, `MIDI Mapper.app` and `update.sh`
 in the same Resolve Control directory. The checkout launcher uses
-`~/Library/Application Support/Resolve Control Prototype/mappings/` for the
-prototype. Each `device-<uid>.json` holds one CoreMIDI endpoint's mapping. The
+`~/Library/Application Support/Resolve Control Prototype/mappings/` to retain
+mappings created with the earlier prototype. Each `device-<uid>.json` holds one CoreMIDI endpoint's mapping. The
 Mapper stores both UID and display name and checks both before editing.
 An installed app writes to the sibling `mappings/` directory.
 
 A device file has `version`, `uid`, `device` and `controls`. Each control has a
 unique `label` plus `bytes` for its MIDI message. Include `shortcut` with `key`
-and `mods` to assign a keyboard shortcut. A shortcut may have a `label`.
+and `mods` to assign a keyboard shortcut. Mapper also records an optional macOS
+`keyCode` for direct delivery. A shortcut may have a `label`.
 A release matches either note-off or note-on with velocity zero. A touch
 control adds `release` for its note-up and uses its shortcut as a hold.
 A rotation can name that touch control under `whileHeld`. Call reset when
@@ -90,8 +93,7 @@ with `dofile(pathToPreview).start(pathToMappings)`. Keep the returned module
 and call `stop()` when done. Restart to reload files. The dry preview uses
 unique names and rejects duplicate configured names. Hammerspoon's MIDI API
 does not expose the CoreMIDI endpoint UID, so this preview cannot prove that
-a replacement with the same name is the same controller. Live JSON dispatch
-needs UID-aware routing before it can safely enable keystrokes.
+a replacement with the same name is the same controller. For live JSON use Mapper, which opens the selected CoreMIDI endpoint by UID.
 
 `migrate-mapping.lua` converts a trusted, already-loaded legacy mapping table,
 with a separately chosen UID and display name. It returns a validated table
@@ -100,7 +102,7 @@ mapping and any separate Mapper signal captures. Conversion groups legacy
 bindings into named exact events, plus wrap and touch controls where present.
 The existing Lua bridge remains available for the existing verified setup.
 
-Review still needed for wrapped jog learning and editing, multiple physical
-devices in Mapper, and stable device identity across reconnects and Macs.
-The editor refuses to rewrite configurations that contain wrapped controls.
-`lua test-mapping-json.lua` exercises the contract and synthetic conversion.
+Run `./"MIDI Mapper.command" --self-test` for the native tests, plus
+`lua test.lua` and `lua test-mapping-json.lua` for the Lua paths. Native bridge
+tests use a fake key sink. Check real controller input, Accessibility and
+shortcut delivery on a copied timeline before release.
