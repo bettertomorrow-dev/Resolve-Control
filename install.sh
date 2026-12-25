@@ -110,12 +110,15 @@ installed_bundle() {
 }
 
 require_app_closed() {
-  local processes
+  local processes command
   local executable_dir="${live_app:A}/Contents/MacOS"
-  processes=$(/bin/ps -axww -o comm=) || die 'Could not check whether Resolve Control is open.'
-  if /usr/bin/grep -Fqx -e "$executable_dir/ResolveControl" -e "$executable_dir/MIDIMapper" <<< "$processes"; then
-    die 'Quit the installed Resolve Control app before updating.'
-  fi
+  processes=$(/bin/ps -axww -o command=) || die 'Could not check whether Resolve Control is open.'
+  while IFS= read -r command; do
+    case "$command" in
+      "$executable_dir/ResolveControl"|"$executable_dir/ResolveControl "*|"$executable_dir/MIDIMapper"|"$executable_dir/MIDIMapper "*)
+        die 'Quit the installed Resolve Control app before updating.' ;;
+    esac
+  done <<< "$processes"
 }
 
 offer_shortcut() {
