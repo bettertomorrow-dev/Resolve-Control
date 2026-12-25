@@ -370,8 +370,18 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private let status = NSTextField(labelWithString: "")
     let devices = NSPopUpButton()
     var deviceChanged: ((Int) -> Void)?
+    private enum BridgeButtonState: String {
+        case request = "Request Accessibility Access"
+        case enable = "Enable Resolve Bridge"
+        case stop = "Stop Resolve Bridge"
+    }
+
     let bridge: MappingBridge
-    private let bridgeButton = NSButton(title: "Enable Resolve Bridge…", target: nil, action: nil)
+    private let accessibilityTrusted: () -> Bool
+    private let requestAccessibility: () -> Void
+    private var bridgeButtonState = BridgeButtonState.request
+    private let bridgeButton = NSButton(title: BridgeButtonState.request.rawValue, target: nil, action: nil)
+    private var nextAccessibilityCheck = Date.distantPast
     private var focusObserver: Any?
     private let controlsTable = NSTableView()
     private var physicalNames: [String] = []
@@ -396,9 +406,16 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private var monitor: Any?
     private var endpoint: MIDIEndpointRef = 0
 
-    init(directory: URL, bridge: MappingBridge = MappingBridge()) {
+    init(directory: URL, bridge: MappingBridge = MappingBridge(),
+         accessibilityTrusted: @escaping () -> Bool = AXIsProcessTrusted,
+         requestAccessibility: @escaping () -> Void = {
+             _ = LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
+             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+         }) {
         self.directory = directory
         self.bridge = bridge
+        self.accessibilityTrusted = accessibilityTrusted
+        self.requestAccessibility = requestAccessibility
         super.init()
         updateWindowTitle()
         window.delegate = self
@@ -499,7 +516,11 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         window.contentMinSize = NSSize(width: 555, height: 570)
         focusObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.bridge.focusChanged() }
+        ) { [weak self] _ in
+            self?.refreshBridgeAuthorization()
+            self?.bridge.focusChanged()
+        }
+        refreshBridgeAuthorization()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             guard let self else { return event }
             return self.handleShortcutEvent(event)
@@ -567,8 +588,48 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         window.title = title
     }
 
+    func refreshBridgeAuthorization(periodic: Bool = false) {
+        let now = Date()
+        if periodic && now < nextAccessibilityCheck { return }
+        nextAccessibilityCheck = now.addingTimeInterval(1)
+        let trusted = accessibilityTrusted()
+        let wasRequesting = bridgeButtonState == .request
+        if !trusted && bridge.enabled {
+            bridge.stop()
+            updateWindowTitle()
+            status.stringValue = "Accessibility access was lost. Resolve Bridge stopped."
+        } else if trusted && wasRequesting &&
+                    (status.stringValue.hasPrefix("Grant Accessibility") ||
+                     status.stringValue.hasPrefix("Accessibility access")) {
+            status.stringValue = "Accessibility access granted. Enable Resolve Bridge to send shortcuts."
+        }
+        updateBridgeButton(trusted: trusted)
+    }
+
+    private func updateBridgeButton(trusted: Bool) {
+        bridgeButtonState = bridge.enabled ? .stop : (trusted ? .enable : .request)
+        bridgeButton.title = bridgeButtonState.rawValue
+    }
+
     @objc private func toggleBridge() {
-        if bridge.enabled { stopBridge(); return }
+        switch bridgeButtonState {
+        case .stop:
+            stopBridge()
+            return
+        case .request:
+            if accessibilityTrusted() {
+                refreshBridgeAuthorization()
+            } else {
+                requestAccessibility()
+                status.stringValue = "Grant Accessibility access to this Resolve Control app, then return here."
+            }
+            return
+        case .enable:
+            guard accessibilityTrusted() else {
+                refreshBridgeAuthorization()
+                return
+            }
+        }
         guard !dirty else {
             status.stringValue = "Save your changes before enabling the bridge."
             return
@@ -579,13 +640,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         confirm.addButton(withTitle: "Enable Bridge")
         confirm.addButton(withTitle: "Cancel")
         guard confirm.runModal() == .alertFirstButtonReturn else { return }
-        let accessibilityGranted = AXIsProcessTrusted()
-        if !accessibilityGranted {
-            _ = LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
-            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
-        }
-        _ = armBridge(accessibilityGranted: accessibilityGranted)
+        _ = armBridge(accessibilityGranted: accessibilityTrusted())
     }
 
     private func armBridge(accessibilityGranted: Bool) -> Bool {
@@ -594,12 +649,13 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             return false
         }
         guard accessibilityGranted else {
-            status.stringValue = "Grant Resolve Control Accessibility access, then enable the bridge again."
+            updateBridgeButton(trusted: false)
+            status.stringValue = "Accessibility access is required before enabling the bridge."
             return false
         }
         bridge.arm()
         updateWindowTitle()
-        bridgeButton.title = "Stop Resolve Bridge"
+        updateBridgeButton(trusted: true)
         if mapping?.controls.contains(where: { $0.shortcut != nil }) == true {
             status.stringValue = "Bridge enabled · Activate Resolve to use shortcuts."
         } else {
@@ -612,7 +668,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         let wasEnabled = bridge.enabled
         bridge.stop()
         updateWindowTitle()
-        bridgeButton.title = "Enable Resolve Bridge…"
+        updateBridgeButton(trusted: accessibilityTrusted())
         if wasEnabled { status.stringValue = "Bridge stopped." }
     }
 
@@ -1259,10 +1315,20 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         var foreground: pid_t?
         var delivered: [Bool] = []
         let bridge = MappingBridge(target: { foreground }, deliver: { _, down, _ in delivered.append(down) })
-        let editor = MappingEditor(directory: directory, bridge: bridge)
+        var trusted = false
+        var requests = 0
+        let editor = MappingEditor(directory: directory, bridge: bridge,
+                                   accessibilityTrusted: { trusted }, requestAccessibility: { requests += 1 })
         let press: [UInt8] = [144, 45, 127]
-        precondition(!editor.armBridge(accessibilityGranted: false) && !bridge.enabled)
+        precondition(editor.bridgeButton.title == "Request Accessibility Access")
+        editor.toggleBridge()
+        precondition(requests == 1 && !bridge.enabled)
+        trusted = true
+        editor.refreshBridgeAuthorization()
+        precondition(editor.bridgeButton.title == "Enable Resolve Bridge" && !bridge.enabled)
+        precondition(editor.status.stringValue.hasPrefix("Accessibility access granted."))
         precondition(editor.armBridge(accessibilityGranted: true) && bridge.enabled)
+        precondition(editor.bridgeButton.title == "Stop Resolve Bridge")
         foreground = 9
         editor.receive(press)
         precondition(delivered.isEmpty)
@@ -1292,9 +1358,14 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         foreground = 9
         editor.receive(press)
         precondition(delivered == [true, false])
-        editor.stopBridge()
+        trusted = false
+        editor.refreshBridgeAuthorization()
+        precondition(!bridge.enabled && editor.bridgeButton.title == "Request Accessibility Access")
         editor.receive(press)
-        precondition(delivered == [true, false])
+        precondition(delivered == [true, false] && requests == 1)
+        trusted = true
+        editor.refreshBridgeAuthorization()
+        precondition(editor.bridgeButton.title == "Enable Resolve Bridge" && !bridge.enabled)
     }
 
     func verifyStagedSaving(_ initial: DeviceMapping) throws {
