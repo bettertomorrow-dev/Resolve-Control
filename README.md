@@ -113,14 +113,14 @@ Use the CLI for updates. This build has no updater menu.
 2. Connect your MIDI controller. For the Traktor S2 Mk3, hold **left FLX** while connecting USB and look for the green pad flash. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
 3. Open the installed **MIDI Mapper.app**. For development, run `./"MIDI Mapper.command"` in the checkout.
 4. Choose your input under **Choose MIDI Device**. Operate the controller. **MIDI Controls** adds a row and counts messages for each control. The three most recently used controls stay highlighted. Click a name to edit it.
-5. In **Resolve Mappings**, click **Assign** on an unassigned gesture or **Edit** beside its existing shortcut. Click **Capture Shortcut**, press the shortcut, then click **Apply**. Click **Save Config** to save changes for the selected device.
+5. In **Resolve Mappings**, use the row’s **…** menu to assign or edit its shortcut. Click an assigned row’s **Mapping Label** cell to edit its label. Click **Capture Shortcut**, press the shortcut, then click **Apply**. Click **Save Config** to save changes for the selected device.
 6. On a copied Resolve timeline, close any active Hammerspoon MIDI bridge. In Mapper, click **Enable Resolve Bridge…** and confirm. If macOS asks for Accessibility access, grant it to **MIDI Mapper** and enable the bridge again.
 7. Bring Resolve to the foreground and press the pad. Click **Stop Resolve Bridge** or quit Mapper to end the session.
 
 Both tabs show the device selected in the header. Each device has its own file.
 Different devices can use the same MIDI message and the same Resolve shortcut.
 
-**Clear** returns a gesture to **Unassigned**. To remove the physical control
+**Clear Shortcut** returns a gesture to **Unassigned**. To remove the physical control
 and its shortcuts, choose **Remove Control…** from the row's **…** menu in
 **MIDI Controls**. The app asks for confirmation before staging the removal.
 Mapper asks about unsaved edits when you close the window or switch devices.
