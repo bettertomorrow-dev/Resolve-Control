@@ -113,7 +113,7 @@ Use the CLI for updates. This build has no updater menu.
 2. Connect your MIDI controller. For the Traktor S2 Mk3, hold **left FLX** while connecting USB and look for the green pad flash. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
 3. Open the installed **MIDI Mapper.app**. For development, run `./"MIDI Mapper.command"` in the checkout.
 4. Choose your input under **Choose MIDI Device**. Click **Learn**, press a pad, then click **Save Control**. You can enter a name or keep the suggested name.
-5. In **Mappings**, click **Capture Shortcut**, press the keyboard shortcut, then click **Save Mapping**. Press the controller pad again with Mapper focused to check the preview.
+5. In **Mappings**, click **Edit** beside a control if its editor is closed. Click **Capture Shortcut**, press the shortcut, then click **Save Mapping**. Press the controller pad again with Mapper focused to check the preview.
 6. On a copied Resolve timeline, close any active Hammerspoon MIDI bridge. In Mapper, click **Enable Resolve Bridge…** and confirm. If macOS asks for Accessibility access, grant it to **MIDI Mapper** and enable the bridge again.
 7. Bring Resolve to the foreground and press the pad. Click **Stop Resolve Bridge** or quit Mapper to end the session.
 
