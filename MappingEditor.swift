@@ -527,7 +527,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private func sizeMappingColumns() {
         let columns = mappingsTable.tableColumns
         guard columns.count == 4 else { return }
-        let textWidth = window.contentLayoutRect.width - columns[3].width - 100
+        let textWidth = window.contentLayoutRect.width - columns[3].width - 130
         let shortcutWidth = max(58, floor(textWidth * 0.22))
         let labelWidth = max(58, floor(textWidth * 0.27))
         columns[0].width = textWidth - shortcutWidth - labelWidth
