@@ -347,18 +347,18 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private let saveButton = NSButton(title: "Save Config", target: nil, action: nil)
     private var savedMapping: DeviceMapping?
     private var migrationAvailable = false {
-        didSet { updateSaveButton() }
-    }
-
-    private func updateSaveButton() {
-        saveButton.isEnabled = (dirty || migrationAvailable) && file != nil
+        didSet { updateSaveState() }
     }
     private var dirty = false {
-        didSet {
-            window.isDocumentEdited = dirty
-            updateWindowTitle()
-            updateSaveButton()
-        }
+        didSet { updateSaveState() }
+    }
+
+    private var hasUnsavedChanges: Bool { dirty || migrationAvailable }
+
+    private func updateSaveState() {
+        window.isDocumentEdited = hasUnsavedChanges
+        saveButton.isEnabled = hasUnsavedChanges && file != nil
+        updateWindowTitle()
     }
     private let status = NSTextField(labelWithString: "")
     let devices = NSPopUpButton()
@@ -561,7 +561,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private func updateWindowTitle() {
         var title = "Resolve Control"
         if !bridge.enabled { title += " · Preview Only" }
-        if dirty { title += " · Unsaved Changes" }
+        if hasUnsavedChanges { title += " · Unsaved Changes" }
         window.title = title
     }
 
@@ -1219,7 +1219,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
 
     private func saveChanges() -> Bool {
-        guard dirty || migrationAvailable, let file, let mapping else { return !dirty }
+        guard hasUnsavedChanges, let file, let mapping else { return !hasUnsavedChanges }
         do {
             try mapping.write(to: file)
             savedMapping = mapping
@@ -1264,6 +1264,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         mapping = initial
         let baseline = try Data(contentsOf: url)
         precondition(window.title == "Resolve Control · Preview Only" && !window.isDocumentEdited)
+        precondition(!saveButton.isEnabled)
+        precondition(saveButton.keyEquivalent == "s" && saveButton.keyEquivalentModifierMask == .command)
         bridge.arm()
         updateWindowTitle()
         precondition(window.title == "Resolve Control")
@@ -1273,6 +1275,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         clearShortcut(at: 0)
         precondition(dirty && mapping?.controls[0].shortcut == nil)
         precondition(window.title == "Resolve Control · Preview Only · Unsaved Changes" && window.isDocumentEdited)
+        precondition(saveButton.isEnabled)
         precondition(mapping?.controls[0].label == initial.controls[0].label)
         let beforeSave = try Data(contentsOf: url)
         precondition(beforeSave == baseline)
@@ -1297,10 +1300,16 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         let backup = try JSONEncoder().encode(initial)
         try backup.write(to: v1)
         load(device: initial.device, uid: initial.uid)
-        precondition(migrationAvailable && file == v2)
+        precondition(migrationAvailable && file == v2 && saveButton.isEnabled && window.isDocumentEdited)
+        precondition(window.title == "Resolve Control · Preview Only · Unsaved Changes")
         precondition(!FileManager.default.fileExists(atPath: v2.path))
-        let saved = saveChanges()
-        precondition(saved && !migrationAvailable)
+        saveDeviceMapping()
+        precondition(!migrationAvailable && !saveButton.isEnabled && !window.isDocumentEdited)
+        precondition(window.title == "Resolve Control · Preview Only")
+        let generated = try Data(contentsOf: v2)
+        saveDeviceMapping()
+        let afterNoOp = try Data(contentsOf: v2)
+        precondition(generated == afterNoOp)
         let converted = try DeviceMapping.read(Data(contentsOf: v2), version: 2)
         precondition(converted.controls.map(\.id) == initial.controls.map(\.id))
         precondition(converted.controls.map(\.shortcut) == initial.controls.map(\.shortcut))
