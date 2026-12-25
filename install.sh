@@ -247,4 +247,5 @@ print 'For bridge setup and Accessibility, see source/README.md. Bridge activati
 if confirm 'Open Resolve Control now? [y/N]' no; then
   /usr/bin/open "$root/mappings/.app/$app_name"
 fi
+exit 0
 }
