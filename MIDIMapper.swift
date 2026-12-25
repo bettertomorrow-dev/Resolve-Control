@@ -703,7 +703,7 @@ if CommandLine.arguments.contains("--self-test") {
     let output = directory.appendingPathComponent("mappings/device-123.json")
     try config.write(to: output)
     let original = try Data(contentsOf: output)
-    let loaded = try JSONDecoder().decode(DeviceMapping.self, from: original)
+    let loaded = try DeviceMapping.read(original, version: 2)
     try loaded.validate()
     precondition(loaded.controls[0].bytes == press)
     config.controls.append(MappingControl(label: "Duplicate", bytes: press,
@@ -743,8 +743,12 @@ if CommandLine.arguments.contains("--self-test") {
                                   shortcut: MappingShortcut(key: "l", mods: []))
     let wrapped = MappingControl(label: "Wrap", bytes: [176, 12], shortcut: MappingShortcut(key: "right", mods: []),
                                 wrap: WrappedJog(direction: 1, modulus: 128, maxDelta: 4))
-    let bridgeMap = DeviceMapping(device: "Synthetic MIDI", uid: 123, controls: [control, touch, rotation, wrapped])
-    try bridgeMap.validate()
+    let legacyMapping = DeviceMapping(device: "Synthetic MIDI", uid: 123, controls: [control, touch, rotation, wrapped])
+    try MappingEditor(directory: directory).verifyLegacyImport(legacyMapping)
+    print("JSON v2: v1 imports into a separate file with stable IDs and original bytes preserved.")
+    let bridgeFile = directory.appendingPathComponent("bridge-test.json")
+    try legacyMapping.write(to: bridgeFile)
+    let bridgeMap = try DeviceMapping.read(Data(contentsOf: bridgeFile), version: 2)
     try MappingEditor(directory: directory).verifyStagedSaving(bridgeMap)
     try MappingEditor(directory: directory).verifyPhysicalControls(bridgeMap)
     try MappingEditor(directory: directory).verifyReservedCondition()

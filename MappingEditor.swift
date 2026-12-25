@@ -46,6 +46,10 @@ struct MappingControl: Codable {
     var shortcut: MappingShortcut?
     var wrap: WrappedJog?
     var physicalControl: String?
+    var hardwareID: String?
+    var gestureID: String?
+    var id: String { gestureID ?? label }
+    var controlID: String { hardwareID ?? "legacy:" + physicalName }
     var physicalName: String { physicalControl ?? label }
 }
 
@@ -70,9 +74,9 @@ struct DeviceMapping: Codable {
             if !valid { throw MappingError(message: message) }
         }
         try require(version == 1 && uid != 0 && !device.isEmpty, "Invalid device mapping identity.")
-        let labels = Set(controls.map(\.label))
-        try require(labels.count == controls.count, "Control names must be unique.")
-        let touches = Set(controls.filter { $0.release != nil }.map(\.label))
+        let labels = Set(controls.map(\.id))
+        try require(labels.count == controls.count, "Gesture IDs must be unique.")
+        let touches = Set(controls.filter { $0.release != nil }.map(\.id))
         var inputs: [[UInt8]: MappingControl] = [:]
         var wrapped: [[UInt8]: [Int: WrappedJog]] = [:]
         for control in controls {
@@ -134,7 +138,126 @@ struct DeviceMapping: Codable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try encoder.encode(self).write(to: url, options: .atomic)
+        try encoder.encode(DeviceMappingDocument(self)).write(to: url, options: .atomic)
+    }
+}
+
+// Disk format. The existing matcher receives validated primitive gestures and bindings.
+private struct DeviceMappingDocument: Codable {
+    struct PhysicalControl: Codable {
+        let id: String
+        let label: String
+    }
+
+    struct Gesture: Codable {
+        struct MIDI: Codable {
+            let bytes: [UInt8]
+            let release: [UInt8]?
+            let wrap: WrappedJog?
+        }
+
+        let id: String
+        let controlID: String
+        let label: String
+        let midi: MIDI
+        let legacyWhileHeld: String?
+    }
+
+    let version: Int
+    let device: String
+    let uid: Int32
+    let physicalControls: [PhysicalControl]
+    let gestures: [Gesture]
+    let bindings: [String: MappingShortcut]
+
+    init(_ mapping: DeviceMapping) {
+        version = 2
+        device = mapping.device
+        uid = mapping.uid
+        var seen = Set<String>()
+        physicalControls = mapping.controls.compactMap { control in
+            guard seen.insert(control.controlID).inserted else { return nil }
+            return PhysicalControl(id: control.controlID, label: control.physicalName)
+        }
+        gestures = mapping.controls.map {
+            Gesture(id: $0.id, controlID: $0.controlID, label: $0.label,
+                    midi: Gesture.MIDI(bytes: $0.bytes, release: $0.release, wrap: $0.wrap),
+                    legacyWhileHeld: $0.whileHeld)
+        }
+        bindings = Dictionary(uniqueKeysWithValues: mapping.controls.compactMap { control in
+            control.shortcut.map { (control.id, $0) }
+        })
+    }
+
+    func runtimeMapping() throws -> DeviceMapping {
+        var names: [String: String] = [:]
+        var usedNames = Set<String>()
+        for control in physicalControls {
+            guard !control.id.isEmpty, !control.label.isEmpty,
+                  names.updateValue(control.label, forKey: control.id) == nil,
+                  usedNames.insert(control.label).inserted else {
+                throw MappingError(message: "Invalid or duplicate physical control.")
+            }
+        }
+        let gestureIDs = Set(gestures.map(\.id))
+        guard gestureIDs.count == gestures.count, !gestureIDs.contains(""),
+              Set(bindings.keys).isSubset(of: gestureIDs),
+              Set(gestures.map(\.controlID)) == Set(names.keys) else {
+            throw MappingError(message: "Invalid gesture or binding reference.")
+        }
+        let controls = gestures.map {
+            MappingControl(label: $0.label, bytes: $0.midi.bytes, release: $0.midi.release,
+                           whileHeld: $0.legacyWhileHeld, shortcut: bindings[$0.id], wrap: $0.midi.wrap,
+                           physicalControl: names[$0.controlID], hardwareID: $0.controlID, gestureID: $0.id)
+        }
+        return DeviceMapping(device: device, uid: uid, controls: controls)
+    }
+}
+
+extension DeviceMapping {
+    static func read(_ data: Data, version: Int) throws -> DeviceMapping {
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["version"] as? Int == version else {
+            throw MappingError(message: "Unsupported mapping version.")
+        }
+        let mapping: DeviceMapping
+        if version == 1 {
+            guard Set(object.keys) == ["version", "device", "uid", "controls"],
+                  let controls = object["controls"] as? [[String: Any]] else {
+                throw MappingError(message: "Invalid device mapping file.")
+            }
+            try checkFields(controls, allowed: ["label", "bytes", "release", "whileHeld", "shortcut", "wrap", "physicalControl"])
+            var imported = try JSONDecoder().decode(Self.self, from: data)
+            for index in imported.controls.indices {
+                imported.controls[index].hardwareID = imported.controls[index].controlID
+            }
+            mapping = imported
+        } else {
+            guard version == 2, Set(object.keys) == ["version", "device", "uid", "physicalControls", "gestures", "bindings"],
+                  let controls = object["physicalControls"] as? [[String: Any]],
+                  let gestures = object["gestures"] as? [[String: Any]],
+                  let bindings = object["bindings"] as? [String: [String: Any]] else {
+                throw MappingError(message: "Invalid device mapping file.")
+            }
+            try checkFields(controls, allowed: ["id", "label"])
+            try checkFields(gestures, allowed: ["id", "controlID", "label", "midi", "legacyWhileHeld"])
+            try checkFields(gestures.compactMap { $0["midi"] as? [String: Any] }, allowed: ["bytes", "release", "wrap"])
+            try checkFields(Array(bindings.values), allowed: ["key", "mods", "label", "keyCode"])
+            mapping = try JSONDecoder().decode(DeviceMappingDocument.self, from: data).runtimeMapping()
+        }
+        try mapping.validate()
+        return mapping
+    }
+
+    private static func checkFields(_ entries: [[String: Any]], allowed: Set<String>) throws {
+        for entry in entries {
+            guard !entry.keys.contains("condition") else {
+                throw MappingError(message: "Composite gesture conditions are unsupported in this release.")
+            }
+            guard Set(entry.keys).isSubset(of: allowed) else {
+                throw MappingError(message: "This file uses unsupported mapping fields.")
+            }
+        }
     }
 }
 
@@ -149,11 +272,18 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private let saveButton = NSButton(title: "Save", target: nil, action: nil)
     private let changeStatus = NSTextField(labelWithString: "")
     private var savedMapping: DeviceMapping?
+    private var migrationAvailable = false {
+        didSet { updateSaveButton() }
+    }
+
+    private func updateSaveButton() {
+        saveButton.isEnabled = (dirty || migrationAvailable) && file != nil
+    }
     private var dirty = false {
         didSet {
             window.isDocumentEdited = dirty
             changeStatus.stringValue = dirty ? "Unsaved changes" : ""
-            saveButton.isEnabled = dirty && file != nil
+            updateSaveButton()
         }
     }
     private let status = NSTextField(labelWithString: "")
@@ -426,6 +556,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         mapping = nil
         savedMapping = nil
         file = nil
+        migrationAvailable = false
         dirty = false
         defer { render() }
         guard let device else {
@@ -436,37 +567,24 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
 
     private func load(device: String, uid: Int32) {
-        let url = directory.appendingPathComponent("device-\(uid).json")
+        let url = directory.appendingPathComponent("device-\(uid).v2.json")
+        let legacy = directory.appendingPathComponent("device-\(uid).json")
         do {
             var next = DeviceMapping(device: device, uid: uid)
-            if FileManager.default.fileExists(atPath: url.path) {
-                let data = try Data(contentsOf: url)
-                // Keep unsupported fields intact by failing closed.
-                let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-                guard let object, Set(object.keys) == ["version", "device", "uid", "controls"],
-                      let controls = object["controls"] as? [[String: Any]] else {
-                    throw MappingError(message: "Invalid device mapping file.")
-                }
-                guard object["version"] as? Int == 1 else {
-                    throw MappingError(message: "Unsupported mapping version.")
-                }
-                guard !controls.contains(where: { $0.keys.contains("condition") }) else {
-                    throw MappingError(message: "Composite gesture conditions are unsupported in this release.")
-                }
-                let knownFields: Set<String> = ["label", "bytes", "release", "whileHeld", "shortcut", "wrap", "physicalControl"]
-                guard controls.allSatisfy({ Set($0.keys).isSubset(of: knownFields) }) else {
-                    throw MappingError(message: "This file uses unsupported mapping fields.")
-                }
-                next = try JSONDecoder().decode(DeviceMapping.self, from: data)
+            let currentExists = FileManager.default.fileExists(atPath: url.path)
+            let importLegacy = !currentExists && FileManager.default.fileExists(atPath: legacy.path)
+            if currentExists || importLegacy {
+                let data = try Data(contentsOf: importLegacy ? legacy : url)
+                next = try DeviceMapping.read(data, version: importLegacy ? 1 : 2)
                 guard next.uid == uid, next.device == device else {
                     throw MappingError(message: "Device identity does not match the saved mapping.")
                 }
             }
-            try next.validate()
             mapping = next
             savedMapping = next
             file = url
-            status.stringValue = "Ready to learn MIDI"
+            migrationAvailable = importLegacy
+            status.stringValue = importLegacy ? "Version 1 loaded. Save a version 2 copy." : "Ready to learn MIDI"
         } catch { status.stringValue = error.localizedDescription }
     }
 
@@ -617,7 +735,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                 title = control.shortcut?.label ?? ""
             default:
                 let gate = control.whileHeld.flatMap { label in
-                    mapping.controls.first { $0.label == label }?.physicalName
+                    mapping.controls.first { $0.id == label }?.physicalName
                 }
                 title = gestureTitle(control) + (gate.map { " while holding \($0)" } ?? "")
             }
@@ -747,6 +865,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             gestures = packets.map { MappingControl(label: name, bytes: $0) }
         }
         var labels = Set(next.controls.map(\.label))
+        let hardwareID = UUID().uuidString
         for index in gestures.indices {
             let base = gestures.count == 1 ? name : "\(name) · \(hex(gestures[index].bytes))"
             var label = base
@@ -757,6 +876,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             }
             gestures[index].label = label
             gestures[index].physicalControl = name
+            gestures[index].hardwareID = hardwareID
+            gestures[index].gestureID = UUID().uuidString
         }
         next.controls.append(contentsOf: gestures)
         if stage(next) {
@@ -786,6 +907,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             return
         }
         for index in next.controls.indices where next.controls[index].physicalName == oldName {
+            next.controls[index].hardwareID = next.controls[index].controlID
             next.controls[index].physicalControl = name
         }
         if stage(next) { render() }
@@ -808,7 +930,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     private func stageRemoval(named name: String) {
         guard var next = mapping else { return }
-        let removed = Set(next.controls.filter { $0.physicalName == name }.map(\.label))
+        let removed = Set(next.controls.filter { $0.physicalName == name }.map(\.id))
         next.controls.removeAll { $0.physicalName == name }
         if next.controls.contains(where: { $0.whileHeld.map(removed.contains) ?? false }) {
             status.stringValue = "Another control uses this touch condition. Remove that control first."
@@ -852,10 +974,11 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
 
     private func saveChanges() -> Bool {
-        guard dirty, let file, let mapping else { return !dirty }
+        guard dirty || migrationAvailable, let file, let mapping else { return !dirty }
         do {
             try mapping.write(to: file)
             savedMapping = mapping
+            migrationAvailable = false
             dirty = false
             status.stringValue = "Saved"
             return true
@@ -924,9 +1047,31 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         file = url
         let didSave = saveChanges()
         precondition(didSave && !dirty)
-        let saved = try JSONDecoder().decode(DeviceMapping.self, from: Data(contentsOf: url))
+        let saved = try DeviceMapping.read(Data(contentsOf: url), version: 2)
         precondition(saved.controls[0].shortcut == nil)
         precondition(saved.controls[1].shortcut == initial.controls[1].shortcut)
+    }
+
+    func verifyLegacyImport(_ initial: DeviceMapping) throws {
+        let v1 = directory.appendingPathComponent("device-\(initial.uid).json")
+        let v2 = directory.appendingPathComponent("device-\(initial.uid).v2.json")
+        let backup = try JSONEncoder().encode(initial)
+        try backup.write(to: v1)
+        load(device: initial.device, uid: initial.uid)
+        precondition(migrationAvailable && file == v2)
+        precondition(!FileManager.default.fileExists(atPath: v2.path))
+        let saved = saveChanges()
+        precondition(saved && !migrationAvailable)
+        let converted = try DeviceMapping.read(Data(contentsOf: v2), version: 2)
+        precondition(converted.controls.map(\.id) == initial.controls.map(\.id))
+        precondition(converted.controls.map(\.shortcut) == initial.controls.map(\.shortcut))
+        precondition(converted.controls[1].release == initial.controls[1].release)
+        precondition(converted.controls[2].whileHeld == initial.controls[2].whileHeld)
+        precondition(converted.controls[3].wrap == initial.controls[3].wrap)
+        let original = try Data(contentsOf: v1)
+        precondition(original == backup)
+        try FileManager.default.removeItem(at: v2)
+        try FileManager.default.removeItem(at: v1)
     }
 
     func verifyReservedCondition() throws {
@@ -948,7 +1093,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     func verifyMappingEditor(_ initial: DeviceMapping) throws {
         var fixture = initial
         fixture.controls.append(MappingControl(label: "Spare pad", bytes: [144, 45, 127]))
-        let url = directory.appendingPathComponent("device-\(fixture.uid).json")
+        let url = directory.appendingPathComponent("device-\(fixture.uid).v2.json")
         try fixture.write(to: url)
         load(device: fixture.device, uid: fixture.uid)
         render()
@@ -1014,7 +1159,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
 
     func verifyPhysicalControls(_ initial: DeviceMapping) throws {
-        let url = directory.appendingPathComponent("device-\(initial.uid).json")
+        let url = directory.appendingPathComponent("device-\(initial.uid).v2.json")
         try initial.write(to: url)
         file = url
         savedMapping = initial
@@ -1033,6 +1178,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         stageControl(name: "New jog", packets: [clockwise, counterclockwise])
         precondition(mapping?.controls.filter { $0.physicalName == "New button" }.map(\.bytes) == [press, release])
         let touchName = initial.controls[1].physicalName
+        let touchControlID = mapping?.controls[1].controlID
+        let touchGestureID = mapping?.controls[1].id
         stageRename(touchName, to: "Renamed touch")
         stageRemoval(named: "Renamed touch")
         precondition(mapping?.controls[1].physicalName == "Renamed touch")
@@ -1042,13 +1189,15 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         let jogGestures = mapping?.controls.filter { $0.physicalName == "New jog" } ?? []
         precondition(jogGestures.map(\.bytes) == [clockwise, counterclockwise])
         precondition(jogGestures.allSatisfy { $0.whileHeld == nil })
-        let beforeSave = try JSONDecoder().decode(DeviceMapping.self, from: Data(contentsOf: url))
+        let beforeSave = try DeviceMapping.read(Data(contentsOf: url), version: 2)
         precondition(beforeSave.controls.count == initial.controls.count)
         let saved = saveChanges()
         precondition(saved)
         load(device: initial.device, uid: initial.uid)
         precondition(mapping?.controls.count == initial.controls.count + 2)
         precondition(mapping?.controls[1].physicalName == "Renamed touch")
+        precondition(mapping?.controls[1].controlID == touchControlID)
+        precondition(mapping?.controls[1].id == touchGestureID)
     }
 
     func receive(_ packet: [UInt8]) {

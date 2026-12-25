@@ -54,6 +54,29 @@ config.version = 2
 assert(not pcall(contract.compile, config))
 print("OK: JSON contract, independent devices, conflicts, press/release, relative and wrapped jog, touch and reset")
 
+local v2 = {
+    version = 2, uid = 5, device = "Synthetic v2",
+    physicalControls = {{id = "wheel", label = "Right jog"}},
+    gestures = {
+        {id = "down", controlID = "wheel", label = "Touch", midi = {bytes = {144, 2, 100}, release = {128, 2, 0}}},
+        {id = "turn", controlID = "wheel", label = "Clockwise", midi = {bytes = rotate}, legacyWhileHeld = "down"},
+        {id = "free", controlID = "wheel", label = "Counterclockwise", midi = {bytes = {176, 2, 127}}},
+    },
+    bindings = {down = key("k"), turn = {key = "l", mods = {}, label = "Shuttle"}},
+}
+local matchV2 = contract.compile(v2)
+assert(not matchV2(rotate))
+matchV2({144, 2, 100})
+assert(matchV2(rotate).shortcut.label == "Shuttle" and not matchV2({176, 2, 127}))
+local _, releaseV2 = matchV2({128, 2, 0})
+assert(releaseV2 == "up" and not matchV2(rotate))
+v2.gestures[2].condition = {held = "down"}
+assert(not pcall(contract.compile, v2))
+v2.gestures[2].condition = nil
+v2.bindings.unknown = key("b")
+assert(not pcall(contract.compile, v2))
+print("OK: JSON v2 bindings, unassigned gestures, legacy hold and rejected references")
+
 local legacy = dofile("./mapping.example.lua")
 legacy.bindings.play = {{kind = "noteOn", channel = 0, number = 1, value = 127}}
 legacy.rightJogTouch = {channel = 0, note = 2, velocity = 100}
@@ -78,6 +101,13 @@ for index, name in ipairs(devices) do
     entry.device = name
     files["test/device-" .. index .. ".json"] = entry
 end
+files["test/device-2.json"].controls[1].label = "Older Second"
+files["test/device-2.v2.json"] = {
+    version = 2, uid = 2, device = "Second",
+    physicalControls = {{id = "pad", label = "Pad"}},
+    gestures = {{id = "play", controlID = "pad", label = "Second", midi = {bytes = press}}},
+    bindings = {play = key("space")},
+}
 local log = print
 print = function(label) messages[#messages + 1] = label end
 hs = {
@@ -102,6 +132,7 @@ hs = {
 hs.fs.dir = function()
     return coroutine.wrap(function()
         coroutine.yield("device-1.json")
+        coroutine.yield("device-2.v2.json")
         coroutine.yield("device-2.json")
     end)
 end

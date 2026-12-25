@@ -175,54 +175,60 @@ After building, run `open -n ".scratch/MIDI Mapper.app" --args --mapping-demo`
 for a synthetic Play press followed by touch, rotation and release. This mode
 does not open MIDI, write mappings or deliver shortcuts.
 
-### JSON contract v1
+### JSON contract v2
 
-The installer defaults to `~/Resolve Control` and accepts a custom root. The root
-contains `source/`, `mappings/`, `MIDI Mapper.app` and `update.sh`. Mapper resolves
-the installed bundle through symlinks, including a launcher in `~/Applications`,
-to find the installation root. The checkout launcher explicitly passes
-`~/Library/Application Support/Resolve Control Prototype/mappings/` to retain
-mappings created with the earlier prototype. Pass `--mappings-directory "/absolute/path/to/test mappings"`
-to the launcher or app to choose a different dev directory. Each `device-<uid>.json` holds one CoreMIDI endpoint's mapping. The
-Mapper stores both UID and display name and checks both before editing.
-An installed app writes to the root’s `mappings/` directory.
+The installed app stores each MIDI endpoint in `mappings/device-<uid>.v2.json`.
+Mapper checks both the CoreMIDI UID and display name before loading a file.
+For a separate test directory, pass `--mappings-directory "/absolute/path/to/test mappings"`
+to the app or checkout launcher.
 
-A device file has `version`, `uid`, `device` and `controls`. An optional
-`physicalControl` name groups gestures in the editor. Each gesture has a
-unique `label` plus `bytes` for its MIDI message. Include `shortcut` with `key`
-and `mods` to assign a keyboard shortcut. Mapper also records an optional macOS
-`keyCode` for direct delivery. A shortcut may have a `label`.
-A release matches either note-off or note-on with velocity zero. A touch
-control adds `release` for its note-up and uses its shortcut as a hold.
-A rotation can name that touch control under `whileHeld`. Call reset when
-the input session ends or focus changes. The same shortcut can appear on
-multiple controls. The validator rejects competing actions for one exact
-message. A wrapped jog uses address bytes, plus `wrap` with `direction` (-1
-or 1), `modulus` and `maxDelta`. The two directions share position and limits.
-The first position establishes a baseline. Steps larger than the limit
-update that baseline without firing a shortcut.
+```json
+{
+  "version": 2,
+  "uid": 123,
+  "device": "Example MIDI controller",
+  "physicalControls": [{"id": "pad-1", "label": "Play pad"}],
+  "gestures": [
+    {"id": "pad-1-press", "controlID": "pad-1", "label": "Press", "midi": {"bytes": [144, 1, 127]}},
+    {"id": "pad-1-release", "controlID": "pad-1", "label": "Release", "midi": {"bytes": [128, 1, 0]}}
+  ],
+  "bindings": {"pad-1-press": {"key": "space", "mods": [], "label": "Play"}}
+}
+```
 
-#### Reserved composite condition
+A physical control can own several gestures. Rename changes its label and keeps
+its ID. Each gesture has a stable ID and a MIDI recognizer. A binding maps that
+ID to a shortcut with `key`, `mods`, optional `label` and optional macOS
+`keyCode`. A gesture without a binding appears as **Unassigned**.
 
-A future contract version may add an optional `condition` to a gesture. The
-gesture's existing `bytes` identify the primary action. The condition would
-reference another hardware action whose held state must be active. A file that
-uses this field must declare a newer contract version once one defines its
-syntax and behavior. Omit `condition` from version 1 files.
+A release recognizes note-off and note-on with velocity zero. A touch recognizer
+includes `midi.release` and uses its binding as a held key. An imported gated jog
+retains its legacy touch gesture ID in `legacyWhileHeld`. A wrapped jog uses
+address bytes and `midi.wrap` with `direction` (-1 or 1), `modulus` and
+`maxDelta`. The two directions share their limits and position. The first
+position sets the baseline. A step above the limit moves the baseline only.
 
-This release rejects a file that contains `condition` before Mapper or the Lua preview can use its shortcuts. The file stays intact. The existing
-`whileHeld` field still handles previously saved jog-touch mappings.
+A future contract may define a gesture-level `condition` that references a held
+action while `midi` describes the primary gesture. This release rejects files
+with that reserved field. The editor creates individual actions.
 
-`mapping-preview.lua` validates the whole directory and listens in Hammerspoon
-with `dofile(pathToPreview).start(pathToMappings)`. Keep the returned module
-and call `stop()` when done. Restart to reload files. The dry preview uses
-unique names and rejects duplicate configured names. Hammerspoon's MIDI API
-does not expose the CoreMIDI endpoint UID, so this preview cannot prove that
-a replacement with the same name is the same controller. For live JSON use Mapper, which opens the selected CoreMIDI endpoint by UID.
+#### Import a v1 mapping
+
+Copy the v1 `device-<uid>.json` into the candidate's `mappings/` directory.
+Connect and select the matching MIDI input. Mapper loads that copy if a v2
+file is absent. Click **Save** to create `device-<uid>.v2.json`. Mapper leaves
+the v1 file intact and uses the v2 file on subsequent launches. An invalid v2
+file blocks loading so an older configuration cannot start by accident.
+
+`mapping-preview.lua` also prefers v2 when both files exist. Start its dry
+Hammerspoon preview with `dofile(pathToPreview).start(pathToMappings)` and
+call `stop()` when done. Restart to reload files. The preview rejects ambiguous
+device names because Hammerspoon's MIDI API does not expose CoreMIDI UIDs.
+For live JSON mappings, use Mapper.
 
 `migrate-mapping.lua` converts a trusted, already-loaded legacy mapping table,
-with a separately chosen UID and display name. It returns a validated table
-for local JSON serialization. Use a copy of the input and keep both the Lua
+with a separately chosen UID and display name. It returns a validated v1 table
+for local JSON serialization and import. Use a copy of the input and keep both the Lua
 mapping and any separate Mapper signal captures. Conversion groups legacy
 bindings into named exact events, plus wrap and touch controls where present.
 The existing Lua bridge remains available for the existing verified setup.

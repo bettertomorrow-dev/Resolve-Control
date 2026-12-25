@@ -53,7 +53,7 @@ local function refresh(current)
                     local event = bytes(kind, metadata)
                     if not event then return end
                     local control, phase, repeats = device.match(event)
-                    if control then print(control.label, phase, control.shortcut.key, repeats) end
+                    if control then print(control.displayLabel or control.label, phase, control.shortcut.key, repeats) end
                 end)
                 if not subscribed then close(device) end
             end
@@ -62,17 +62,23 @@ local function refresh(current)
 end
 
 function preview.start(directory)
-    local devices, uids = {}, {}
+    local devices, files = {}, {}
     for filename in hs.fs.dir(directory) do
-        if filename:match("^device%-[-%d]+%.json$") then
-            local config = assert(hs.json.read(directory .. "/" .. filename), "Invalid mapping JSON")
-            contract.compile(config)
-            assert(filename == "device-" .. config.uid .. ".json", "Mapping filename does not match UID")
-            assert(not uids[config.uid], "Duplicate UID")
-            assert(not devices[config.device], "Ambiguous device name")
-            uids[config.uid] = true
-            devices[config.device] = {config = config}
+        local uid = filename:match("^device%-(%-?%d+)%.v2%.json$")
+        if uid then
+            files[uid] = {filename = filename, version = 2}
+        else
+            uid = filename:match("^device%-(%-?%d+)%.json$")
+            if uid and not files[uid] then files[uid] = {filename = filename, version = 1} end
         end
+    end
+    for uid, file in pairs(files) do
+        local config = assert(hs.json.read(directory .. "/" .. file.filename), "Invalid mapping JSON")
+        assert(config.version == file.version, "Mapping filename does not match version")
+        contract.compile(config)
+        assert(uid == tostring(config.uid), "Mapping filename does not match UID")
+        assert(not devices[config.device], "Ambiguous device name")
+        devices[config.device] = {config = config}
     end
     preview.stop()
     local current = {devices = devices}

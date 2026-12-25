@@ -80,7 +80,7 @@ final class MappingBridge {
 
         for control in mapping.controls where control.wrap == nil {
             if control.release.flatMap(DeviceMapping.canonical) == bytes,
-               let (shortcut, originalPID) = held.removeValue(forKey: control.label) {
+               let (shortcut, originalPID) = held.removeValue(forKey: control.id) {
                 if !held.values.contains(where: { $0.0.virtualKey == shortcut.virtualKey }) {
                     deliver(shortcut, false, originalPID)
                 }
@@ -90,9 +90,9 @@ final class MappingBridge {
             guard DeviceMapping.canonical(control.bytes) == bytes,
                   let shortcut = control.shortcut else { continue }
             if control.release != nil {
-                guard held[control.label] == nil else { return }
+                guard held[control.id] == nil else { return }
                 let alreadyHeld = held.values.contains { $0.0.virtualKey == shortcut.virtualKey }
-                held[control.label] = (shortcut, pid)
+                held[control.id] = (shortcut, pid)
                 if !alreadyHeld { deliver(shortcut, true, pid) }
                 report(control, "hold", shortcut)
                 return

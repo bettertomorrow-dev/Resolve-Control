@@ -1,4 +1,4 @@
--- Version 1 JSON validation and gesture matching. A new matcher starts a new session.
+-- JSON validation and gesture matching. A new matcher starts a new session.
 local json = {}
 
 local function integer(value, low, high)
@@ -46,8 +46,47 @@ local function shortcut(item)
     return table.concat(mods, "+") .. ":" .. item.key:lower()
 end
 
+local function checkFields(value, allowed)
+    assert(type(value) == "table", "Invalid mapping object")
+    for field in pairs(value) do
+        assert(field ~= "condition", "Composite gesture conditions are unsupported in this release")
+        assert(allowed[field], "Unsupported mapping field: " .. tostring(field))
+    end
+end
+
+local function adaptV2(config)
+    checkFields(config, {version = true, device = true, uid = true, physicalControls = true,
+        gestures = true, bindings = true})
+    local hardware, names, ids, controls = {}, {}, {}, {}
+    for _, item in ipairs(array(config.physicalControls)) do
+        checkFields(item, {id = true, label = true})
+        assert(nonempty(item.id) and nonempty(item.label) and not hardware[item.id] and not names[item.label],
+            "Invalid or duplicate physical control")
+        hardware[item.id], names[item.label] = false, true
+    end
+    assert(type(config.bindings) == "table", "Invalid gesture bindings")
+    for _, gesture in ipairs(array(config.gestures)) do
+        checkFields(gesture, {id = true, controlID = true, label = true, midi = true, legacyWhileHeld = true})
+        assert(nonempty(gesture.id) and nonempty(gesture.label) and not ids[gesture.id]
+            and hardware[gesture.controlID] ~= nil, "Invalid gesture reference")
+        ids[gesture.id], hardware[gesture.controlID] = true, true
+        local midi = gesture.midi
+        checkFields(midi, {bytes = true, release = true, wrap = true})
+        if midi.wrap then checkFields(midi.wrap, {direction = true, modulus = true, maxDelta = true}) end
+        local action = config.bindings[gesture.id]
+        if action ~= nil then checkFields(action, {key = true, mods = true, label = true, keyCode = true}) end
+        controls[#controls + 1] = {label = gesture.id, displayLabel = gesture.label, bytes = midi.bytes,
+            release = midi.release, wrap = midi.wrap, whileHeld = gesture.legacyWhileHeld, shortcut = action}
+    end
+    for id in pairs(config.bindings) do assert(ids[id], "Binding references an unknown gesture") end
+    for _, used in pairs(hardware) do assert(used, "Physical control has no gestures") end
+    return {version = 1, uid = config.uid, device = config.device, controls = controls}
+end
+
 function json.compile(config)
-    assert(type(config) == "table" and config.version == 1, "Unsupported mapping version")
+    assert(type(config) == "table", "Invalid mapping")
+    if config.version == 2 then config = adaptV2(config) end
+    assert(config.version == 1, "Unsupported mapping version")
     assert(nonempty(config.device) and integer(config.uid, -2147483648, 2147483647)
         and config.uid ~= 0, "Invalid device identity")
     local exact, wraps, touch, previous, held = {}, {}, {}, {}, {}
