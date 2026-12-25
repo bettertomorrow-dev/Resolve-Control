@@ -759,7 +759,7 @@ if CommandLine.arguments.contains("--self-test") {
         try testedEditor.captureTestTabs(to: URL(fileURLWithPath: capturePath))
     }
     print("Mappings: assign, edit, cancel, clear, save and reopen with stable rows OK.")
-    print("MIDI Controls: discovery, note release variants, scoped Detect, clear vs removal and reload OK.")
+    print("MIDI Controls: discovery, note release variants, three-row recency, scoped Detect and reload OK.")
     print("Device Save: staged removal, touch hold, disconnect and failed-write recovery OK.")
     var target: pid_t? = nil
     var emitted: [String] = []

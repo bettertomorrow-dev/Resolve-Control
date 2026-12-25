@@ -371,7 +371,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private let controlsTable = NSTableView()
     private var physicalNames: [String] = []
     private var counts: [String: Int] = [:]
-    private var highlighted: [String: Date] = [:]
+    private var recentByDevice: [Int32: [String]] = [:]
     private var ignoredAddresses = Set<[UInt8]>()
     private let tabs = NSTabView()
     private var detector: CCDetection?
@@ -622,7 +622,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             return
         }
         counts.removeAll()
-        highlighted.removeAll()
         ignoredAddresses.removeAll()
         mapping = nil
         savedMapping = nil
@@ -692,6 +691,10 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
 
     private func refreshControls() {
+        if let mapping {
+            let ids = Set(mapping.controls.map(\.controlID))
+            recentByDevice[mapping.uid]?.removeAll { !ids.contains($0) }
+        }
         let selectedName = physicalNames.indices.contains(controlsTable.selectedRow)
             ? physicalNames[controlsTable.selectedRow] : nil
         physicalNames = []
@@ -953,24 +956,12 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
 
     private func noteActivity(_ id: String) {
+        guard let uid = mapping?.uid else { return }
         counts[id, default: 0] += 1
-        let timestamp = Date()
-        let needsTimer = highlighted[id] == nil
-        highlighted[id] = timestamp
-        refreshActivity(id)
-        if needsTimer { expireHighlight(id) }
-    }
-
-    private func expireHighlight(_ id: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.23) { [weak self] in
-            guard let self, let timestamp = self.highlighted[id] else { return }
-            if Date().timeIntervalSince(timestamp) >= 0.2 {
-                self.highlighted[id] = nil
-                self.refreshActivity(id)
-            } else {
-                self.expireHighlight(id)
-            }
-        }
+        let previous = recentByDevice[uid, default: []]
+        let newest = [id] + previous.filter { $0 != id }
+        recentByDevice[uid] = Array(newest.prefix(3))
+        for changed in Set(previous + [id]) { refreshActivity(changed) }
     }
 
     private func refreshActivity(_ id: String) {
@@ -983,7 +974,11 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
 
     private func rowColor(_ id: String) -> NSColor {
-        highlighted[id] == nil ? .clear : NSColor.controlAccentColor.withAlphaComponent(0.20)
+        guard let uid = mapping?.uid, let rank = recentByDevice[uid]?.firstIndex(of: id) else {
+            return .clear
+        }
+        let opacity: [CGFloat] = [0.30, 0.19, 0.10]
+        return NSColor(name: nil) { _ in NSColor.controlAccentColor.withAlphaComponent(opacity[rank]) }
     }
 
     func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
@@ -1357,7 +1352,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         defer { window.orderOut(nil) }
         status.stringValue = "Synthetic MIDI"
         devices.addItem(withTitle: "Synthetic MIDI")
-        for event: [UInt8] in [[144, 1, 127], [128, 1, 0], [176, 3, 1], [176, 3, 127]] {
+        for event: [UInt8] in [[145, 3, 127], [144, 1, 127], [128, 1, 0], [176, 3, 1], [176, 3, 127]] {
             receive(event)
         }
         func capture(_ viewWindow: NSWindow, as title: String) throws {
@@ -1418,6 +1413,26 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         receive([176, 31, 1])
         let cc = mapping!.controls.last!
         precondition(physicalNames.count == initialCount + 2 && displayedType(cc) == .controlChange)
+        let a = button.controlID
+        let b = cc.controlID
+        let c = initial.controls[0].controlID
+        let d = initial.controls[3].controlID
+        let order = physicalNames
+        precondition(recentByDevice[initial.uid] == [b, a])
+        receive([176, 31, 1])
+        precondition(recentByDevice[initial.uid] == [b, a])
+        receive(initial.controls[0].bytes)
+        precondition(recentByDevice[initial.uid] == [c, b, a])
+        receive(initial.controls[3].bytes + [64])
+        precondition(recentByDevice[initial.uid] == [d, c, b])
+        receive(release)
+        precondition(recentByDevice[initial.uid] == [a, d, c])
+        receive(zeroRelease)
+        precondition(recentByDevice[initial.uid] == [a, d, c] && counts[a] == 6)
+        precondition(physicalNames == order)
+        let otherUID: Int32 = initial.uid + 1
+        recentByDevice[otherUID] = [b]
+        precondition(recentByDevice[initial.uid] == [a, d, c] && recentByDevice[otherUID] == [b])
         detector = CCDetection(address: [176, 31])
         detectionDevice = initial.uid
         detectionControlID = cc.controlID
