@@ -3,7 +3,7 @@ set -eu
 setopt extended_glob
 
 repo=${RESOLVE_CONTROL_REPO:-https://github.com/bettertomorrow-dev/Resolve-Control.git}
-ref=main
+ref=
 dry_run=false
 mode=${0:t}
 approved=
@@ -120,7 +120,7 @@ else
   print -r -- "Install: $root"
 fi
 
-if [[ "$ref" != main && ( ${#ref} != 40 || "$ref" != [[:xdigit:]]## ) ]]; then
+if [[ -n "$ref" && ( ${#ref} != 40 || "$ref" != [[:xdigit:]]## ) ]]; then
   die 'Use a full 40-character commit ID.'
 fi
 if $repair; then
@@ -201,11 +201,17 @@ check_destination() {
 }
 
 check_destination
+if [[ -z "$ref" ]]; then
+  remote=$(git ls-remote --exit-code "$repo" refs/heads/main) ||
+    die 'Could not resolve the latest commit on main.'
+  ref=${remote%%$'\t'*}
+fi
+print -r -- "Version: $ref"
 confirm 'Install here? [Y/n]' yes || exit 0
 mkdir -p "${root:h}"
 stage=$(mktemp -d "${root:h}/.resolve-control.XXXXXXXX")
-git clone --branch main -- "$repo" "$stage/source"
-if [[ "$ref" != main ]]; then git -C "$stage/source" checkout --detach "$ref"; fi
+git clone --no-checkout --branch main -- "$repo" "$stage/source"
+git -C "$stage/source" checkout --detach "$ref"
 mkdir -p "$stage/mappings/.app"
 build "$stage/source" "$stage/mappings/.app/MIDI Mapper.app"
 ln -s 'mappings/.app/MIDI Mapper.app' "$stage/MIDI Mapper.app"

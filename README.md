@@ -22,19 +22,15 @@ We currently distribute Resolve Control as source code because we don't have an 
 Developer membership to sign and notarize prebuilt macOS apps. If you'd like to support
 the project and help us offer ready-to-install builds for everyone, [donations are very welcome](https://litvinovich.dev/donate/).
 
-Open Terminal. Copy a full commit ID from the project's stable `main` history and substitute it below. Review that
-revision on GitHub, including the build launcher and Swift source. A coding agent
-can help explain the code. Review its findings against the source before running it.
+Paste this command into Terminal.
 
 ```sh
-commit=PASTE_REVIEWED_40_CHARACTER_COMMIT_ID_HERE
-installer=$(mktemp -t resolve-control-install)
-curl --fail --location --output "$installer" \
-  "https://raw.githubusercontent.com/bettertomorrow-dev/Resolve-Control/$commit/install.sh"
-less "$installer"
-# After reviewing the script and source:
-/bin/zsh "$installer" --commit "$commit"
+( installer=$(mktemp -t resolve-control-install) && trap 'rm -f "$installer"' EXIT && curl -fsSL "https://raw.githubusercontent.com/bettertomorrow-dev/Resolve-Control/main/install.sh" -o "$installer" && /bin/zsh "$installer" )
 ```
+
+The installer selects the latest commit on `main` and shows its full ID and the
+installation path. Press Return at `Install here? [Y/n]` to confirm. The build
+uses that commit even if `main` advances while you confirm.
 
 The installer offers `~/Resolve Control` and shows the exact path before asking
 for confirmation. Enter an absolute or relative path, or enter `.` to use the
@@ -47,12 +43,28 @@ Homebrew is optional. The installer uses your existing developer tools and needs
 Open `MIDI Mapper.app` in Finder. The installer can also create a shortcut in
 `~/Applications` if you opt in. It points directly to the real bundle. If you
 move the installation, both the app and mappings move with it. Check the target
-of the old shortcut and remove it if stale. Then run the reviewed installer with
+of the old shortcut and remove it if stale. Then run the downloaded installer with
 `--destination "/new/path/Resolve Control" --repair-shortcut` to recreate it.
 The installer keeps any existing app or link at that name. The real bundle lives at `mappings/.app/MIDI Mapper.app`. Keep your user data
 in `mappings/` and use `source/` for the Git checkout. The Signal Recorder uses
 `mappings/signals.local.json`. The mapping editor saves a separate JSON file
 per MIDI input.
+
+### Review or pin a version
+
+For a source audit, pick a full commit ID from the stable `main` history and
+review that revision on GitHub, including the Swift files and build launcher.
+Download the installer from the same commit, read it with `less`, then run it
+with the reviewed commit ID.
+
+```sh
+commit=PASTE_REVIEWED_40_CHARACTER_COMMIT_ID_HERE
+installer=$(mktemp -t resolve-control-install)
+curl -fsSL "https://raw.githubusercontent.com/bettertomorrow-dev/Resolve-Control/$commit/install.sh" -o "$installer" && less "$installer"
+# After reviewing the script and source
+/bin/zsh "$installer" --commit "$commit"
+rm -f "$installer"
+```
 
 ## Update or reinstall
 
