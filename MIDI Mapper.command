@@ -26,5 +26,12 @@ fi
 if [[ "${1:-}" == "--self-test" ]]; then
   "$exe" "$@"
 else
+  override=false
+  for argument in "$@"; do
+    if [[ "$argument" == "--mappings-directory" ]]; then override=true; break; fi
+  done
+  if [[ "$override" == false ]]; then
+    set -- --mappings-directory "$HOME/Library/Application Support/Resolve Control Prototype/mappings" "$@"
+  fi
   /usr/bin/open "$app" --args "$@"
 fi

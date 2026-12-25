@@ -177,17 +177,23 @@ struct MIDIChannelMessages {
         return messages
     }
 }
-func mappingsDirectory(for app: URL) -> URL {
-    let parent = app.resolvingSymlinksInPath().deletingLastPathComponent()
-    let grandparent = parent.deletingLastPathComponent()
-    if parent.lastPathComponent == ".app", grandparent.lastPathComponent == "mappings" {
-        return grandparent
+struct MapperInstallation {
+    let root: URL
+
+    init(bundleURL: URL) {
+        let bundle = bundleURL.resolvingSymlinksInPath()
+        let parent = bundle.deletingLastPathComponent()
+        let grandparent = parent.deletingLastPathComponent()
+        // The installer can keep the real bundle in mappings/.app to move it with its data.
+        if parent.lastPathComponent == ".app", grandparent.lastPathComponent == "mappings" {
+            root = grandparent.deletingLastPathComponent()
+        } else {
+            root = parent
+        }
     }
-    if parent.lastPathComponent == ".scratch" {
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Resolve Control Prototype/mappings")
-    }
-    return parent.appendingPathComponent("mappings")
+
+    var mappings: URL { root.appendingPathComponent("mappings", isDirectory: true) }
+    var updater: URL { root.appendingPathComponent("update.sh", isDirectory: false) }
 }
 
 final class FlippedDocument: NSView {
@@ -200,7 +206,7 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let index = arguments.firstIndex(of: "--mappings-directory"), arguments.indices.contains(index + 1) {
             return URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
         }
-        return mappingsDirectory(for: Bundle.main.bundleURL)
+        return MapperInstallation(bundleURL: Bundle.main.bundleURL).mappings
     }())
     var client: MIDIClientRef = 0
     var port: MIDIPortRef = 0
@@ -702,13 +708,27 @@ if CommandLine.arguments.contains("--self-test") {
     } catch is MappingError {}
     let afterConflict = try Data(contentsOf: output)
     precondition(afterConflict == original)
-    let installedMappings = directory.appendingPathComponent("install/mappings", isDirectory: true)
-    let installedBundle = installedMappings.appendingPathComponent(".app/MIDI Mapper.app", isDirectory: true)
-    try FileManager.default.createDirectory(at: installedBundle, withIntermediateDirectories: true)
-    let launcher = directory.appendingPathComponent("install/MIDI Mapper.app")
-    try FileManager.default.createSymbolicLink(at: launcher, withDestinationURL: installedBundle)
-    precondition(mappingsDirectory(for: launcher).path == installedMappings.resolvingSymlinksInPath().path)
-    precondition(mappingsDirectory(for: installedBundle).path == installedMappings.resolvingSymlinksInPath().path)
+    let installRoot = directory.appendingPathComponent("Custom Resolve Control", isDirectory: true)
+    let applications = directory.appendingPathComponent("User Applications", isDirectory: true)
+    try FileManager.default.createDirectory(at: applications, withIntermediateDirectories: true)
+    let bundleName = "MIDI Mapper.app"
+    let directBundle = installRoot.appendingPathComponent(bundleName, isDirectory: true)
+    let hiddenBundle = installRoot.appendingPathComponent("mappings/.app/\(bundleName)", isDirectory: true)
+    let installLauncher = installRoot.appendingPathComponent("Hidden Mapper.app")
+    let applicationLauncher = applications.appendingPathComponent(bundleName)
+    try FileManager.default.createDirectory(at: directBundle, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: hiddenBundle, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: installLauncher, withDestinationURL: hiddenBundle)
+    try FileManager.default.createSymbolicLink(at: applicationLauncher, withDestinationURL: directBundle)
+    let chainedLauncher = applications.appendingPathComponent("Hidden Mapper.app")
+    try FileManager.default.createSymbolicLink(at: chainedLauncher, withDestinationURL: installLauncher)
+    for bundle in [directBundle, hiddenBundle, applicationLauncher, chainedLauncher] {
+        let installation = MapperInstallation(bundleURL: bundle)
+        let expected = installRoot.resolvingSymlinksInPath()
+        precondition(installation.root.path == expected.path)
+        precondition(installation.mappings.path == expected.appendingPathComponent("mappings").path)
+        precondition(installation.updater.path == expected.appendingPathComponent("update.sh").path)
+    }
     print("Mapping JSON round-trip, invalid-write preservation and installed paths OK.")
 
     let touch = MappingControl(label: "Touch", bytes: [144, 9, 127], release: [128, 9, 0],

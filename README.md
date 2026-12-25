@@ -67,12 +67,15 @@ does not open MIDI, write mappings or deliver shortcuts.
 
 ### JSON contract v1
 
-The install layout places `source/`, `mappings/`, `MIDI Mapper.app` and `update.sh`
-in the same Resolve Control directory. The checkout launcher uses
+The installer defaults to `~/Resolve Control` and accepts a custom root. The root
+contains `source/`, `mappings/`, `MIDI Mapper.app` and `update.sh`. Mapper resolves
+the installed bundle through symlinks, including a launcher in `~/Applications`,
+to find the installation root. The checkout launcher explicitly passes
 `~/Library/Application Support/Resolve Control Prototype/mappings/` to retain
-mappings created with the earlier prototype. Each `device-<uid>.json` holds one CoreMIDI endpoint's mapping. The
+mappings created with the earlier prototype. Pass `--mappings-directory "/absolute/path/to/test mappings"`
+to the launcher or app to choose a different dev directory. Each `device-<uid>.json` holds one CoreMIDI endpoint's mapping. The
 Mapper stores both UID and display name and checks both before editing.
-An installed app writes to the sibling `mappings/` directory.
+An installed app writes to the root’s `mappings/` directory.
 
 A device file has `version`, `uid`, `device` and `controls`. Each control has a
 unique `label` plus `bytes` for its MIDI message. Include `shortcut` with `key`
