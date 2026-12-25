@@ -161,7 +161,7 @@ The S2 Mk3 setup supplied real MIDI events for the demonstrated workflow. On mac
 
 A clean Mac still needs an end-to-end pass through first launch, permissions, real MIDI capture and shortcut delivery on a copied timeline. Other controllers, macOS versions and physical KVM reconnect behavior are unverified here.
 
-## Detect control type and set up touch hold
+## Detect control type
 
 A new Control Change row starts with an unknown type. Click **Detect** and move
 only that control in both directions. Sweep faders and bounded knobs through
@@ -173,11 +173,9 @@ directions in **Resolve Mappings**. Assign each gesture separately. The
 absolute classification leaves existing assignments and MIDI matching intact.
 Previously saved wrapped jogs still use their position and step settings.
 
-For a jog touch input, send a note press, then choose **Use Touch Hold…** from
-its row menu. The existing press shortcut becomes the held key, or defaults to
-K. Touch-up, focus loss, disconnect and Stop release the key. Returning to Resolve
-after focus loss requires a fresh touch-down. Existing mappings that require a
-held touch still work.
+Imported touch bindings still hold their key until touch-up, focus loss,
+disconnect or Stop. Returning to Resolve after focus loss requires a fresh
+touch-down. Existing rotation mappings that depend on a held touch still work.
 
 After building, run `open -n ".scratch/MIDI Mapper.app" --args --mapping-demo`
 for a synthetic Play press followed by touch, rotation and release. This mode

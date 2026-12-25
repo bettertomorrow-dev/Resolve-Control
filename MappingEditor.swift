@@ -1128,39 +1128,11 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     @objc private func controlMenu(_ sender: NSButton) {
         guard let control = physicalControl(at: sender.tag) else { return }
         let menu = NSMenu()
-        if displayedType(control) == .note {
-            let item = NSMenuItem(title: "Use Touch Hold…", action: #selector(configureTouchHold(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = control.controlID
-            menu.addItem(item)
-        }
         let remove = NSMenuItem(title: "Remove Control…", action: #selector(removeControl(_:)), keyEquivalent: "")
         remove.target = self
         remove.representedObject = control.controlID
         menu.addItem(remove)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
-    }
-
-    @objc private func configureTouchHold(_ sender: NSMenuItem) {
-        guard mayOpenMapping(), let id = sender.representedObject as? String, let mapping else { return }
-        let gestures = mapping.controls.filter { $0.controlID == id }
-        guard let press = gestures.first(where: { $0.bytes[0] >> 4 == 9 }),
-              press.release == nil, !gestures.contains(where: { $0.bytes[0] >> 4 == 8 && $0.shortcut != nil }) else {
-            status.stringValue = "Touch hold needs a learned press and an unassigned release."
-            return
-        }
-        let alert = NSAlert()
-        alert.messageText = "Use \(press.physicalName) as a touch hold?"
-        alert.informativeText = "The key stays down until the note is released. The press shortcut is kept, or K is assigned if there is none."
-        alert.addButton(withTitle: "Use Touch Hold")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn, var next = self.mapping,
-              next.uid == mapping.uid,
-              let index = next.controls.firstIndex(where: { $0.id == press.id }) else { return }
-        next.controls[index].release = [press.bytes[0] - 16, press.bytes[1], 0]
-        next.controls[index].shortcut = press.shortcut ?? MappingShortcut(key: "k", mods: [])
-        next.controls.removeAll { $0.controlID == id && $0.bytes[0] >> 4 == 8 }
-        if stage(next) { refreshControls() }
     }
 
     private func stageRename(_ oldName: String, to name: String) {
