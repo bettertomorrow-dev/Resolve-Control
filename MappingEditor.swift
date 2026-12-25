@@ -593,10 +593,15 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         if periodic && now < nextAccessibilityCheck { return }
         nextAccessibilityCheck = now.addingTimeInterval(1)
         let trusted = accessibilityTrusted()
+        let wasRequesting = bridgeButtonState == .request
         if !trusted && bridge.enabled {
             bridge.stop()
             updateWindowTitle()
             status.stringValue = "Accessibility access was lost. Resolve Bridge stopped."
+        } else if trusted && wasRequesting &&
+                    (status.stringValue.hasPrefix("Grant Accessibility") ||
+                     status.stringValue.hasPrefix("Accessibility access")) {
+            status.stringValue = "Accessibility access granted. Enable Resolve Bridge to send shortcuts."
         }
         updateBridgeButton(trusted: trusted)
     }
@@ -1321,6 +1326,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         trusted = true
         editor.refreshBridgeAuthorization()
         precondition(editor.bridgeButton.title == "Enable Resolve Bridge" && !bridge.enabled)
+        precondition(editor.status.stringValue.hasPrefix("Accessibility access granted."))
         precondition(editor.armBridge(accessibilityGranted: true) && bridge.enabled)
         precondition(editor.bridgeButton.title == "Stop Resolve Bridge")
         foreground = 9
