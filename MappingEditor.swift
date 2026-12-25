@@ -423,6 +423,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                 column.minWidth = minimum
                 column.width = width
                 if title == "…" || title == "Actions" {
+                    column.title = ""
                     column.maxWidth = width
                     column.resizingMask = []
                 } else {
@@ -1429,6 +1430,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                 precondition(column.resizingMask.contains(.userResizingMask) && column.minWidth > 0)
             }
             guard let actions = table.tableColumns.last else { preconditionFailure("Missing actions") }
+            precondition(actions.title.isEmpty)
+            precondition(actions.identifier.rawValue == (table === controlsTable ? "…" : "Actions"))
             precondition(actions.resizingMask.isEmpty && actions.minWidth == actions.maxWidth)
             table.tableColumns[0].width += 31
         }
