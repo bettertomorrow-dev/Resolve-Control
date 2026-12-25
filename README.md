@@ -51,7 +51,16 @@ macOS may ask for Accessibility again after an update because each build is
 signed locally with an ad-hoc signature. Enable the bridge to show the macOS
 permission prompt. Grant access to **Resolve Control** in
 **System Settings → Privacy & Security → Accessibility**, then enable the
-bridge again.
+bridge again. After an interactive update, the updater offers to reset
+Accessibility for Resolve Control. The default keeps your current decision.
+
+If the optional reset fails, quit Resolve Control and retry in Terminal:
+
+```sh
+/usr/bin/tccutil reset Accessibility io.github.bettertomorrow-dev.resolve-control
+```
+
+Open Resolve Control again, enable the bridge and grant access manually.
 
 <details>
 <summary>Review the installer and advanced options</summary>
