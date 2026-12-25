@@ -141,9 +141,19 @@ struct MappingError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-final class MappingEditor: NSObject, NSWindowDelegate {
-    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 380),
+final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate {
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 410),
                                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    private let saveButton = NSButton(title: "Save", target: nil, action: nil)
+    private let changeStatus = NSTextField(labelWithString: "")
+    private var savedMapping: DeviceMapping?
+    private var dirty = false {
+        didSet {
+            window.isDocumentEdited = dirty
+            changeStatus.stringValue = dirty ? "Unsaved changes" : ""
+            saveButton.isEnabled = dirty && file != nil
+        }
+    }
     private let status = NSTextField(labelWithString: "")
     private let preview = NSTextField(labelWithString: "Preview only • No keystrokes sent")
     let devices = NSPopUpButton()
@@ -169,7 +179,6 @@ final class MappingEditor: NSObject, NSWindowDelegate {
     private var draft: [UInt8]?
     private var learning = false
     private var capturingShortcut = false
-    private var shortcut: MappingShortcut?
     private var mapping: DeviceMapping?
     private var file: URL?
     private lazy var previewBridge = MappingBridge(target: { [weak self] in self?.window.isKeyWindow == true ? 0 : nil },
@@ -225,7 +234,7 @@ final class MappingEditor: NSObject, NSWindowDelegate {
             NSStackView(views: [name, mode]),
             NSStackView(views: [NSTextField(labelWithString: "Rotation condition"), touch]),
             wrapOptions,
-            button("Save Control", #selector(saveControl)),
+            button("Add Control", #selector(addControl)),
         ])
         let mappingScroll = NSScrollView()
         mappingScroll.hasVerticalScroller = true
@@ -254,9 +263,8 @@ final class MappingEditor: NSObject, NSWindowDelegate {
         mappingEditor.addArrangedSubview(NSStackView(views: [
             button("Capture Shortcut", #selector(captureShortcut)), shortcutDisplay,
         ]))
-        mappingEditor.addArrangedSubview(NSStackView(views: [
-            shortcutLabel, button("Save Mapping", #selector(saveMapping)),
-        ]))
+        mappingEditor.addArrangedSubview(shortcutLabel)
+        shortcutLabel.delegate = self
         mappingEditor.isHidden = true
         tab("Mappings", [mappingScroll, mappingEditor])
         if let page = tabs.tabViewItem(at: 1).view {
@@ -271,7 +279,13 @@ final class MappingEditor: NSObject, NSWindowDelegate {
         bridgeButton.target = self
         bridgeButton.action = #selector(toggleBridge)
         let toolbar = NSStackView(views: [devices, bridgeButton])
-        let content = NSStackView(views: [toolbar, status, tabs, preview])
+        saveButton.target = self
+        saveButton.action = #selector(saveDeviceMapping)
+        saveButton.keyEquivalent = "s"
+        saveButton.keyEquivalentModifierMask = .command
+        saveButton.isEnabled = false
+        let saveRow = NSStackView(views: [saveButton, changeStatus])
+        let content = NSStackView(views: [toolbar, status, tabs, saveRow, preview])
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 8
@@ -279,7 +293,7 @@ final class MappingEditor: NSObject, NSWindowDelegate {
         tabs.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -32).isActive = true
         tabs.heightAnchor.constraint(equalToConstant: 240).isActive = true
         window.contentView = content
-        window.contentMinSize = NSSize(width: 480, height: 380)
+        window.contentMinSize = NSSize(width: 480, height: 410)
         focusObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.bridge.focusChanged() }
@@ -297,10 +311,11 @@ final class MappingEditor: NSObject, NSWindowDelegate {
             let flags: [(NSEvent.ModifierFlags, String)] = [
                 (.command, "cmd"), (.option, "alt"), (.control, "ctrl"), (.shift, "shift"),
             ]
-            self.shortcut = MappingShortcut(key: key, mods: flags.filter {
+            let shortcut = MappingShortcut(key: key, mods: flags.filter {
                 event.modifierFlags.contains($0.0)
             }.map { $0.1 }, keyCode: event.keyCode)
-            self.shortcutDisplay.stringValue = self.shortcut?.display ?? ""
+            self.stageShortcut(shortcut)
+            self.refreshShortcutFields()
             return nil
         }
     }
@@ -318,6 +333,10 @@ final class MappingEditor: NSObject, NSWindowDelegate {
 
     @objc private func toggleBridge() {
         if bridge.enabled { stopBridge(); return }
+        guard !dirty else {
+            status.stringValue = "Save your changes before enabling the bridge."
+            return
+        }
         guard mapping?.controls.contains(where: { $0.shortcut != nil }) == true, endpoint != 0 else {
             status.stringValue = "Select a device and save a mapping first."
             return
@@ -352,25 +371,43 @@ final class MappingEditor: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
-    func connect(_ source: MIDIEndpointRef) {
-        guard source != endpoint || mapping == nil else { return }
+    func prepareDeviceChange() -> Bool {
+        guard confirmLeaving() else { return false }
+        connect(0, force: true)
+        return true
+    }
+
+    func connect(_ source: MIDIEndpointRef, force: Bool = false) {
+        guard force || source != endpoint || mapping == nil else { return }
         endpoint = source
         stopBridge()
         reset()
-        mapping = nil
-        file = nil
         draft = nil
         learned.stringValue = "No gesture captured"
         learning = false
         capturingShortcut = false
-        defer { render() }
         var uid: Int32 = 0
-        guard source != 0, MIDIObjectGetIntegerProperty(source, kMIDIPropertyUniqueID, &uid) == noErr,
-              uid != 0 else {
+        let connected = source != 0 &&
+            MIDIObjectGetIntegerProperty(source, kMIDIPropertyUniqueID, &uid) == noErr && uid != 0
+        if dirty && !connected {
+            status.stringValue = "Device unavailable. You can still save your changes."
+            return
+        }
+        let device = connected ? deviceName(source) : nil
+        if !force, let device, mapping?.uid == uid, mapping?.device == device {
+            status.stringValue = "Ready to learn MIDI"
+            return
+        }
+        mapping = nil
+        savedMapping = nil
+        file = nil
+        dirty = false
+        defer { render() }
+        guard let device else {
             status.stringValue = "Choose a connected MIDI device."
             return
         }
-        load(device: deviceName(source), uid: uid)
+        load(device: device, uid: uid)
     }
 
     private func load(device: String, uid: Int32) {
@@ -394,6 +431,7 @@ final class MappingEditor: NSObject, NSWindowDelegate {
             }
             try next.validate()
             mapping = next
+            savedMapping = next
             file = url
             status.stringValue = "Ready to learn MIDI"
         } catch { status.stringValue = error.localizedDescription }
@@ -412,7 +450,7 @@ final class MappingEditor: NSObject, NSWindowDelegate {
         render()
         tabs.selectTabViewItem(at: 1)
         if CommandLine.arguments.contains("--narrow") {
-            window.setContentSize(NSSize(width: 480, height: 380))
+            window.setContentSize(NSSize(width: 480, height: 410))
         }
         status.stringValue = "Synthetic MIDI demo"
         window.center()
@@ -445,13 +483,14 @@ final class MappingEditor: NSObject, NSWindowDelegate {
             let condition = control.whileHeld.map { " while holding \($0)" } ?? ""
             let label = NSTextField(wrappingLabelWithString: "\(control.label)  →  \(action)\(condition)")
             let edit = NSButton(title: "Edit", target: self, action: #selector(editMapping(_:)))
-            let remove = NSButton(title: "Remove", target: self, action: #selector(deleteMapping(_:)))
+            let more = NSButton(title: "…", target: self, action: #selector(showMappingMenu(_:)))
             edit.tag = index
-            remove.tag = index
+            more.tag = index
             edit.controlSize = .small
-            remove.controlSize = .small
-            remove.isEnabled = control.shortcut != nil && control.release == nil
-            let actions = NSStackView(views: [edit, remove])
+            more.controlSize = .small
+            more.setAccessibilityLabel("Mapping actions for \(control.label)")
+            more.isHidden = control.shortcut == nil || control.release != nil
+            let actions = NSStackView(views: [edit, more])
             let row = NSStackView(views: [label, actions])
             row.spacing = 6
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -490,9 +529,20 @@ final class MappingEditor: NSObject, NSWindowDelegate {
         let control = index.flatMap { mapping?.controls[$0] }
         mappingEditor.isHidden = control == nil
         editingTitle.stringValue = control?.label ?? ""
-        shortcut = control?.shortcut
+        refreshShortcutFields()
+    }
+
+    private func refreshShortcutFields() {
+        let shortcut = selectedControl.flatMap { mapping?.controls[$0].shortcut }
         shortcutDisplay.stringValue = shortcut?.display ?? "No shortcut captured"
         shortcutLabel.stringValue = shortcut?.label ?? ""
+        shortcutLabel.isEnabled = shortcut != nil
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard let field = notification.object as? NSTextField, field === shortcutLabel,
+              let index = selectedControl, let shortcut = mapping?.controls[index].shortcut else { return }
+        stageShortcut(shortcut)
     }
 
     @objc private func updateMode() {
@@ -517,7 +567,7 @@ final class MappingEditor: NSObject, NSWindowDelegate {
         shortcutDisplay.stringValue = "Press a keyboard shortcut…"
     }
 
-    @objc private func saveControl() {
+    @objc private func addControl() {
         guard var next = mapping, let draft else { return }
         let enteredName = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = enteredName.isEmpty ? "Control \(next.controls.count + 1)" : enteredName
@@ -540,7 +590,7 @@ final class MappingEditor: NSObject, NSWindowDelegate {
             control.whileHeld = touch.titleOfSelectedItem
         }
         next.controls.append(control)
-        if persist(next) {
+        if stage(next) {
             name.stringValue = ""
             self.draft = nil
             learned.stringValue = "No gesture captured"
@@ -549,43 +599,116 @@ final class MappingEditor: NSObject, NSWindowDelegate {
         }
     }
 
-    @objc private func saveMapping() {
-        guard var next = mapping, let index = selectedControl, var shortcut else { return }
+    private func stageShortcut(_ captured: MappingShortcut) {
+        guard var next = mapping, let index = selectedControl else { return }
+        var shortcut = captured
         shortcut.label = shortcutLabel.stringValue.isEmpty ? nil : shortcutLabel.stringValue
+        guard next.controls[index].shortcut != shortcut else { return }
         next.controls[index].shortcut = shortcut
-        if persist(next) {
-            renderMappingRows()
-            selectControl(nil)
-        }
+        if stage(next) { renderMappingRows() }
     }
 
-    @objc private func deleteMapping(_ sender: NSButton) {
+    @objc private func showMappingMenu(_ sender: NSButton) {
+        let menu = NSMenu()
+        let remove = NSMenuItem(title: "Remove Shortcut", action: #selector(removeShortcut(_:)),
+                                keyEquivalent: "")
+        remove.tag = sender.tag
+        remove.target = self
+        menu.addItem(remove)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
+    }
+
+    @objc private func removeShortcut(_ sender: NSMenuItem) {
         let index = sender.tag
-        guard var next = mapping else { return }
-        guard next.controls[index].release == nil else {
-            status.stringValue = "The touch control requires its hold shortcut."
-            return
-        }
+        guard var next = mapping, next.controls[index].release == nil else { return }
         next.controls[index].shortcut = nil
-        if persist(next) {
+        if stage(next) {
             renderMappingRows()
-            if selectedControl == index { selectControl(nil) }
+            if selectedControl == index { refreshShortcutFields() }
         }
     }
 
-    private func persist(_ next: DeviceMapping) -> Bool {
-        guard let file else { return false }
+    private func stage(_ next: DeviceMapping) -> Bool {
+        guard file != nil else { return false }
         do {
-            try next.write(to: file)
+            try next.validate()
             stopBridge()
             mapping = next
             reset()
+            dirty = true
+            return true
+        } catch {
+            status.stringValue = error.localizedDescription
+            return false
+        }
+    }
+
+    @objc private func saveDeviceMapping() { _ = saveChanges() }
+
+    private func saveChanges() -> Bool {
+        guard dirty, let file, let mapping else { return !dirty }
+        do {
+            try mapping.write(to: file)
+            savedMapping = mapping
+            dirty = false
             status.stringValue = "Saved"
             return true
         } catch {
             status.stringValue = error.localizedDescription
             return false
         }
+    }
+
+    func confirmLeaving() -> Bool {
+        guard dirty else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Save changes to \(mapping?.device ?? "this device")?"
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            return saveChanges()
+        case .alertThirdButtonReturn:
+            mapping = savedMapping
+            dirty = false
+            render()
+            status.stringValue = "Changes discarded"
+            return true
+        default:
+            return false
+        }
+    }
+
+    func verifyStagedSaving(_ initial: DeviceMapping) throws {
+        let url = directory.appendingPathComponent("staged-mapping.json")
+        try initial.write(to: url)
+        file = url
+        savedMapping = initial
+        mapping = initial
+        let baseline = try Data(contentsOf: url)
+        let remove = NSMenuItem()
+        remove.tag = 1
+        removeShortcut(remove)
+        precondition(!dirty && mapping?.controls[1].shortcut == initial.controls[1].shortcut)
+        remove.tag = 0
+        removeShortcut(remove)
+        precondition(dirty && mapping?.controls[0].shortcut == nil)
+        precondition(mapping?.controls[0].label == initial.controls[0].label)
+        let beforeSave = try Data(contentsOf: url)
+        precondition(beforeSave == baseline)
+        endpoint = 1
+        connect(0)
+        precondition(dirty && mapping?.controls.count == initial.controls.count)
+        file = directory
+        let failedSave = saveChanges()
+        precondition(!failedSave && dirty)
+        file = url
+        let didSave = saveChanges()
+        precondition(didSave && !dirty)
+        let saved = try JSONDecoder().decode(DeviceMapping.self, from: Data(contentsOf: url))
+        precondition(saved.controls[0].shortcut == nil)
+        precondition(saved.controls[1].shortcut == initial.controls[1].shortcut)
     }
 
     func receive(_ packet: [UInt8]) {
@@ -609,6 +732,8 @@ final class MappingEditor: NSObject, NSWindowDelegate {
         if previewBridge.hasHeldKeys { preview.stringValue = "Released held shortcuts • Preview only" }
         previewBridge.stop()
     }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { confirmLeaving() }
 
     func windowWillClose(_ notification: Notification) { stopBridge() }
 

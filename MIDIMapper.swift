@@ -368,7 +368,10 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         editor.deviceChanged = { [weak self] index in
             guard let self else { return }
-            self.chosenInput = index > 0 && index <= self.choices.count ? self.choices[index - 1].0 : nil
+            let requested = index > 0 && index <= self.choices.count ? self.choices[index - 1].0 : nil
+            if requested != self.chosenInput && self.editor.prepareDeviceChange() {
+                self.chosenInput = requested
+            }
             self.tick()
         }
         tick()
@@ -571,6 +574,9 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
         finish()
         return true
     }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        editor.confirmLeaving() ? .terminateNow : .terminateCancel
+    }
     func applicationWillTerminate(_ notification: Notification) { editor.stopBridge() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool { true }
 }
@@ -739,6 +745,8 @@ if CommandLine.arguments.contains("--self-test") {
                                 wrap: WrappedJog(direction: 1, modulus: 128, maxDelta: 4))
     let bridgeMap = DeviceMapping(device: "Synthetic MIDI", uid: 123, controls: [control, touch, rotation, wrapped])
     try bridgeMap.validate()
+    try MappingEditor(directory: directory).verifyStagedSaving(bridgeMap)
+    print("Device Save: staged removal, touch hold, disconnect and failed-write recovery OK.")
     var target: pid_t? = nil
     var emitted: [String] = []
     let bridge = MappingBridge(target: { target }, deliver: { shortcut, down, pid in
