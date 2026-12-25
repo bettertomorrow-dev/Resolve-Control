@@ -57,13 +57,16 @@ Quit Resolve Control and run `./update.sh` from the installation folder.
 It shows the available revision and asks before building. Updates leave
 `mappings/` in place. The command-line updater is the current update workflow.
 
-Each revision has a local ad-hoc signature. macOS may require a new Accessibility
-grant after an update. After a successful interactive update, press Return to
-keep the current permission decision or enter `y` to reset it for Resolve Control
-only. A reset clears the previous decision. You still need to grant access
-manually using **Request Accessibility Access**.
+Each build has a new ad-hoc signature. macOS can show an enabled entry for
+the previous build while denying access to the new one. After installing a
+new revision, the updater resets Accessibility for Resolve Control only,
+then opens the app. Click **Request Accessibility Access**, grant access
+manually, then click **Enable Resolve Bridge**. Checks, cancelled or failed
+installations, ordinary launches and already-current updates skip the reset.
 
-If the optional reset fails, quit Resolve Control and retry in Terminal:
+Older updaters may still ask whether to reset access. Choose `y` for that update.
+If the reset fails, the new revision stays installed. Quit the app if open
+and run this command before reopening it:
 
 ```sh
 /usr/bin/tccutil reset Accessibility io.github.bettertomorrow-dev.resolve-control
@@ -91,7 +94,9 @@ the new destination and `--repair-shortcut`.
 
 `update.sh --check` reports `latest` or `update_available` without fetching.
 `--check-details` shows the installed and remote commits. To apply a reviewed
-update, quit the app and run `update.sh --apply <remote-commit>`. The updater
+update, quit the app and run `update.sh --apply <remote-commit>`. This skips
+confirmation and includes the same automatic reset. If the reset fails, the
+updater exits with status 1 and leaves the updated app closed. The updater
 requires a clean checkout and a fast-forward. A failed build leaves the old
 app available.
 

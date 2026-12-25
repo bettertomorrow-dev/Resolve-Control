@@ -218,6 +218,8 @@ if [[ "$mode" == update.sh ]]; then
   git -C "$source_dir" merge-base --is-ancestor "$current" "$target" ||
     die 'Source has local commits or main was rewritten. Update requires a fast-forward.'
   git --no-pager -C "$source_dir" log --oneline "$current..$target"
+  print 'Each build has a new ad-hoc signature. After installation, the updater resets Accessibility for Resolve Control only.'
+  print 'You must grant access again manually to use the bridge.'
   if [[ -n "$approved" ]]; then
     [[ "$approved" == "$target" ]] || die 'Stable main changed. Review the new commit before retrying.'
   else
@@ -258,14 +260,13 @@ if [[ "$mode" == update.sh ]]; then
   git -C "$source_dir" merge --ff-only --no-overwrite-ignore "$target" || die 'Could not update the source checkout.'
   backup= updater_backup= launcher_backup=
   print "Updated to $target."
-  if [[ -z "$approved" && -t 0 ]] &&
-     confirm 'Reset Accessibility for Resolve Control? You will need to grant access again. [y/N]' no; then
-    if /usr/bin/tccutil reset Accessibility io.github.bettertomorrow-dev.resolve-control; then
-      print 'Accessibility reset. Enable the bridge and grant access manually.'
-    else
-      print -u2 'Accessibility reset failed. The update is installed. See the README for a manual retry.'
-    fi
+  if ! /usr/bin/tccutil reset Accessibility io.github.bettertomorrow-dev.resolve-control; then
+    print -u2 'Update installed, but Accessibility reset failed. Before opening Resolve Control, run:'
+    print -u2 '/usr/bin/tccutil reset Accessibility io.github.bettertomorrow-dev.resolve-control'
+    print -ru2 -- "Then open $canonical_app and click Request Accessibility Access."
+    exit 1
   fi
+  print 'Accessibility reset. Click Request Accessibility Access and grant access manually.'
   /usr/bin/open -n "$canonical_app" ||
     print -ru2 -- "Update installed. Open $canonical_app manually to launch it."
   exit 0
