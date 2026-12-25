@@ -206,7 +206,8 @@ A physical control can own several gestures and may have a detected MIDI
 ID to a shortcut with `key`, `mods`, optional `label` and optional macOS
 `keyCode`. A gesture without a binding appears as **Unassigned**.
 
-A release recognizes note-off and note-on with velocity zero. A touch recognizer
+New note presses accept any positive velocity. A release recognizes note-off
+and note-on with velocity zero. A touch recognizer
 includes `midi.release` and uses its binding as a held key. An imported gated jog
 retains its legacy touch gesture ID in `legacyWhileHeld`. A wrapped jog uses
 address bytes and `midi.wrap` with `direction` (-1 or 1), `modulus` and

@@ -74,12 +74,13 @@ local function adaptV2(config)
             and hardware[gesture.controlID] ~= nil, "Invalid gesture reference")
         ids[gesture.id], hardware[gesture.controlID] = true, true
         local midi = gesture.midi
-        checkFields(midi, {bytes = true, release = true, wrap = true})
+        checkFields(midi, {bytes = true, release = true, wrap = true, anyNoteVelocity = true})
+        assert(midi.anyNoteVelocity == nil or type(midi.anyNoteVelocity) == "boolean", "Invalid note velocity mode")
         if midi.wrap then checkFields(midi.wrap, {direction = true, modulus = true, maxDelta = true}) end
         local action = config.bindings[gesture.id]
         if action ~= nil then checkFields(action, {key = true, mods = true, label = true, keyCode = true}) end
         controls[#controls + 1] = {label = gesture.id, displayLabel = gesture.label, bytes = midi.bytes,
-            release = midi.release, wrap = midi.wrap, whileHeld = gesture.legacyWhileHeld, shortcut = action}
+            release = midi.release, wrap = midi.wrap, anyNoteVelocity = midi.anyNoteVelocity, whileHeld = gesture.legacyWhileHeld, shortcut = action}
     end
     for id in pairs(config.bindings) do assert(ids[id], "Binding references an unknown gesture") end
     for _, used in pairs(hardware) do assert(used, "Physical control has no gestures") end
@@ -107,7 +108,7 @@ function json.compile(config)
         labels[control.label] = true
         assert(control.whileHeld == nil or nonempty(control.whileHeld), "Invalid touch condition")
         if control.wrap then
-            assert(not control.release and not control.whileHeld, "Unsupported wrapped jog condition")
+            assert(not control.release and not control.whileHeld and not control.anyNoteVelocity, "Unsupported wrapped jog condition")
             local address = input(control.bytes, false)
             local wrap = control.wrap
             local max = control.bytes[1] // 16 == 14 and 16384 or 128
@@ -127,6 +128,14 @@ function json.compile(config)
             group[wrap.direction] = {signature = signature, wrap = wrap, control = control}
         else
             local address, value = input(control.bytes, true)
+            assert(not control.anyNoteVelocity or address:byte() // 16 == 9, "Variable velocity requires a note press")
+            local function addPress(action)
+                if control.anyNoteVelocity then
+                    for velocity = 1, 127 do add(address, velocity, action) end
+                else
+                    add(address, value, action)
+                end
+            end
             if control.release then
                 assert(not control.whileHeld, "Invalid touch condition")
                 local up, zero = input(control.release, true)
@@ -135,11 +144,11 @@ function json.compile(config)
                 assert(not touch[control.label] and control.shortcut, "Invalid touch control")
                 shortcut(control.shortcut)
                 touch[control.label] = true
-                add(address, value, {signature = {}, down = control.label, control = control})
+                addPress({signature = {}, down = control.label, control = control})
                 add(up, zero, {signature = {}, up = control.label, control = control})
             elseif control.shortcut then
                 local signature = shortcut(control.shortcut)
-                add(address, value, {signature = signature .. "\0" .. (control.whileHeld or ""),
+                addPress({signature = signature .. "\0" .. (control.whileHeld or ""),
                     gate = control.whileHeld, control = control})
             end
         end

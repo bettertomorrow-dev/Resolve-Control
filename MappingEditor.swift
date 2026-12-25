@@ -106,9 +106,18 @@ struct MappingControl: Codable {
     var hardwareID: String?
     var gestureID: String?
     var controlType: MIDIControlType?
+    var anyNoteVelocity: Bool?
     var id: String { gestureID ?? label }
     var controlID: String { hardwareID ?? "legacy:" + physicalName }
     var physicalName: String { physicalControl ?? label }
+
+    func matches(_ packet: [UInt8]) -> Bool {
+        guard let input = DeviceMapping.canonical(bytes) else { return false }
+        if anyNoteVelocity == true {
+            return packet[0] == input[0] && packet[1] == input[1]
+        }
+        return input == packet
+    }
 }
 
 struct DeviceMapping: Codable {
@@ -152,7 +161,8 @@ struct DeviceMapping: Codable {
                 let limit = kind == 14 ? 16384 : 128
                 try require(validAddress && (3...limit).contains(wrap.modulus) &&
                     wrap.maxDelta >= 1 && wrap.maxDelta <= (wrap.modulus - 1) / 2 &&
-                    [-1, 1].contains(wrap.direction) && control.release == nil && control.whileHeld == nil,
+                    [-1, 1].contains(wrap.direction) && control.release == nil && control.whileHeld == nil &&
+                    control.anyNoteVelocity != true,
                     "Invalid wrapped jog.")
                 let existing = wrapped[control.bytes, default: [:]]
                 try require(existing[wrap.direction] == nil && existing.values.allSatisfy {
@@ -167,7 +177,9 @@ struct DeviceMapping: Codable {
             if let gate = control.whileHeld {
                 try require(touches.contains(gate) && control.release == nil, "Invalid touch condition.")
             }
-            var events = [input]
+            let wildNote = control.anyNoteVelocity == true
+            try require(!wildNote || input[0] >> 4 == 9, "Variable velocity requires a note press.")
+            var events = wildNote ? (1...127).map { [input[0], input[1], UInt8($0)] } : [input]
             if let release = control.release {
                 guard input[0] >> 4 == 9, let up = Self.canonical(release),
                       up == [input[0] - 16, input[1], 0],
@@ -213,6 +225,7 @@ private struct DeviceMappingDocument: Codable {
             let bytes: [UInt8]
             let release: [UInt8]?
             let wrap: WrappedJog?
+            let anyNoteVelocity: Bool?
         }
 
         let id: String
@@ -240,7 +253,8 @@ private struct DeviceMappingDocument: Codable {
         }
         gestures = mapping.controls.map {
             Gesture(id: $0.id, controlID: $0.controlID, label: $0.label,
-                    midi: Gesture.MIDI(bytes: $0.bytes, release: $0.release, wrap: $0.wrap),
+                    midi: Gesture.MIDI(bytes: $0.bytes, release: $0.release, wrap: $0.wrap,
+                                       anyNoteVelocity: $0.anyNoteVelocity),
                     legacyWhileHeld: $0.whileHeld)
         }
         bindings = Dictionary(uniqueKeysWithValues: mapping.controls.compactMap { control in
@@ -268,7 +282,8 @@ private struct DeviceMappingDocument: Codable {
             MappingControl(label: $0.label, bytes: $0.midi.bytes, release: $0.midi.release,
                            whileHeld: $0.legacyWhileHeld, shortcut: bindings[$0.id], wrap: $0.midi.wrap,
                            physicalControl: hardware[$0.controlID]?.label, hardwareID: $0.controlID,
-                           gestureID: $0.id, controlType: hardware[$0.controlID]?.type)
+                           gestureID: $0.id, controlType: hardware[$0.controlID]?.type,
+                           anyNoteVelocity: $0.midi.anyNoteVelocity)
         }
         return DeviceMapping(device: device, uid: uid, controls: controls)
     }
@@ -301,7 +316,7 @@ extension DeviceMapping {
             }
             try checkFields(controls, allowed: ["id", "label", "type"])
             try checkFields(gestures, allowed: ["id", "controlID", "label", "midi", "legacyWhileHeld"])
-            try checkFields(gestures.compactMap { $0["midi"] as? [String: Any] }, allowed: ["bytes", "release", "wrap"])
+            try checkFields(gestures.compactMap { $0["midi"] as? [String: Any] }, allowed: ["bytes", "release", "wrap", "anyNoteVelocity"])
             try checkFields(Array(bindings.values), allowed: ["key", "mods", "label", "keyCode"])
             mapping = try JSONDecoder().decode(DeviceMappingDocument.self, from: data).runtimeMapping()
         }
@@ -702,7 +717,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         let columns = controlsTable.tableColumns
         guard columns.count == 5 else { return }
         let available = window.contentLayoutRect.width - 105
-        let widths: [CGFloat] = [100, 44, 205, max(52, available - 391), 42]
+        let widths: [CGFloat] = [92, 40, 190, max(52, available - 440), 36]
         for (column, width) in zip(columns, widths) { column.width = width }
     }
 
@@ -867,6 +882,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             gesture = "Touch"
         } else if let wrap = control.wrap {
             gesture = wrap.direction > 0 ? "Increasing" : "Decreasing"
+        } else if control.anyNoteVelocity == true || control.bytes[0] >> 4 == 8 {
+            gesture = eventKind(control.bytes)
         } else {
             gesture = "\(eventKind(control.bytes)) \(hex(control.bytes))"
         }
@@ -897,7 +914,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     private func newGesture(_ name: String, bytes: [UInt8], control: MappingControl) -> MappingControl {
         MappingControl(label: name, bytes: bytes, physicalControl: control.physicalName,
-                       hardwareID: control.controlID, gestureID: UUID().uuidString, controlType: control.controlType)
+                       hardwareID: control.controlID, gestureID: UUID().uuidString, controlType: control.controlType,
+                       anyNoteVelocity: bytes[0] >> 4 == 9 ? true : nil)
     }
 
     private func discover(_ bytes: [UInt8]) {
@@ -1334,7 +1352,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
 
     func captureTestTabs(to directory: URL) throws {
-        guard let content = window.contentView else { return }
         window.center()
         window.orderBack(nil)
         defer { window.orderOut(nil) }
@@ -1343,20 +1360,41 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         for event: [UInt8] in [[144, 1, 127], [128, 1, 0], [176, 3, 1], [176, 3, 127]] {
             receive(event)
         }
-        for (index, title) in ["Controls", "Mappings"].enumerated() {
-            tabs.selectTabViewItem(at: index)
-            if index == 1, let mapping, !mapping.controls.isEmpty { openMapping(at: 0) }
-            content.layoutSubtreeIfNeeded()
-            window.display()
+        func capture(_ viewWindow: NSWindow, as title: String) throws {
+            viewWindow.contentView?.layoutSubtreeIfNeeded()
+            viewWindow.display()
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
             let capture = Process()
             capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            capture.arguments = ["-x", "-o", "-l\(window.windowNumber)",
+            capture.arguments = ["-x", "-o", "-l\(viewWindow.windowNumber)",
                                  directory.appendingPathComponent("\(title).png").path]
             try capture.run()
             capture.waitUntilExit()
             guard capture.terminationStatus == 0 else {
                 throw MappingError(message: "Could not capture \(title).")
+            }
+        }
+        for (index, title) in ["Controls", "Mappings"].enumerated() {
+            tabs.selectTabViewItem(at: index)
+            if index == 1, let mapping, !mapping.controls.isEmpty { openMapping(at: 0) }
+            try capture(window, as: title)
+        }
+        cancelMapping()
+        tabs.selectTabViewItem(at: 0)
+        if let row = physicalNames.indices.first(where: { row in
+            physicalControl(at: row).map(displayedType) == .controlChange
+        }), let control = physicalControl(at: row), let address = hardwareAddress(control.bytes) {
+            let detect = NSButton()
+            detect.tag = row
+            startDetection(detect)
+            if let alert = detectionAlert {
+                precondition(alert.buttons.first?.isEnabled == false)
+                alert.buttons.last?.performClick(nil)
+                precondition(detector?.count == 0)
+                for value: UInt8 in [1, 1, 1, 1, 127, 127, 127, 127] { receive(address + [value]) }
+                precondition(alert.buttons.first?.isEnabled == true)
+                try capture(alert.window, as: "Detect")
+                window.endSheet(alert.window, returnCode: .alertSecondButtonReturn)
             }
         }
     }
@@ -1374,7 +1412,9 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         precondition(physicalNames.count == initialCount + 1)
         let button = mapping!.controls.last!
         precondition(counts[button.controlID] == 4)
-        precondition(mapping?.controls.filter { $0.controlID == button.controlID }.count == 2)
+        let noteGestures = mapping?.controls.filter { $0.controlID == button.controlID } ?? []
+        precondition(noteGestures.count == 2)
+        precondition(noteGestures[0].matches([145, 30, 12]) && !noteGestures[0].matches([129, 30, 0]))
         receive([176, 31, 1])
         let cc = mapping!.controls.last!
         precondition(physicalNames.count == initialCount + 2 && displayedType(cc) == .controlChange)
@@ -1386,6 +1426,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             receive([176, 31, 1])
         }
         precondition(detector?.count == 4 && detector?.result == nil)
+        retryDetection()
+        precondition(detector?.count == 0 && detector?.result == nil)
         finishDetection(apply: true)
         precondition(mapping?.controls.last?.controlType == .controlChange)
         func sampleRelative() {
@@ -1433,7 +1475,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             }
             return
         }
-        if window.isVisible || endpoint == 0 { discover(bytes) }
+        if (window.isVisible || endpoint == 0) && NSApp.modalWindow == nil { discover(bytes) }
         guard let mapping else { return }
         bridge.receive(bytes, mapping: mapping)
         guard window.isKeyWindow else { return }

@@ -58,7 +58,7 @@ local v2 = {
     version = 2, uid = 5, device = "Synthetic v2",
     physicalControls = {{id = "wheel", label = "Right jog", type = "Control Change Relative"}},
     gestures = {
-        {id = "down", controlID = "wheel", label = "Touch", midi = {bytes = {144, 2, 100}, release = {128, 2, 0}}},
+        {id = "down", controlID = "wheel", label = "Touch", midi = {bytes = {144, 2, 100}, release = {128, 2, 0}, anyNoteVelocity = true}},
         {id = "turn", controlID = "wheel", label = "Clockwise", midi = {bytes = rotate}, legacyWhileHeld = "down"},
         {id = "free", controlID = "wheel", label = "Counterclockwise", midi = {bytes = {176, 2, 127}}},
     },
@@ -66,7 +66,7 @@ local v2 = {
 }
 local matchV2 = contract.compile(v2)
 assert(not matchV2(rotate))
-matchV2({144, 2, 100})
+matchV2({144, 2, 80})
 assert(matchV2(rotate).shortcut.label == "Shuttle" and not matchV2({176, 2, 127}))
 local _, releaseV2 = matchV2({128, 2, 0})
 assert(releaseV2 == "up" and not matchV2(rotate))

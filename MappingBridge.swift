@@ -87,7 +87,7 @@ final class MappingBridge {
                 report(control, "release", shortcut)
                 return
             }
-            guard DeviceMapping.canonical(control.bytes) == bytes,
+            guard control.matches(bytes),
                   let shortcut = control.shortcut else { continue }
             if control.release != nil {
                 guard held[control.id] == nil else { return }
