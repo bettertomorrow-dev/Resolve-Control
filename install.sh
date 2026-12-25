@@ -184,7 +184,7 @@ if [[ "$mode" == update.sh ]]; then
   [[ "$current" != "$target" ]] || { print 'Already current.'; exit 0; }
   git -C "$source_dir" merge-base --is-ancestor "$current" "$target" ||
     die 'Source has local commits or main was rewritten. Update requires a fast-forward.'
-  git -C "$source_dir" log --oneline "$current..$target"
+  git --no-pager -C "$source_dir" log --oneline "$current..$target"
   if [[ -n "$approved" ]]; then
     [[ "$approved" == "$target" ]] || die 'Stable main changed. Review the new commit before retrying.'
   else
