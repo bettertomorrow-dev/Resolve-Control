@@ -4,8 +4,7 @@
 
 We spent so long making the video that we accidentally built version 2 before posting it. The new version is even better: Hammerspoon is no longer required.
 
-The video shows the [original Hammerspoon prototype](https://github.com/bettertomorrow-dev/Resolve-Control/tree/d354f036a2deb00b00ae1f6a53e019e88a265f48).
-The current app learns MIDI controls and sends assigned shortcuts through its
+Resolve Control learns MIDI controls and sends assigned shortcuts through its
 built-in **Resolve Bridge**.
 
 ## Install on macOS
@@ -16,7 +15,7 @@ shortcuts, connect a CoreMIDI controller and open DaVinci Resolve.
 Paste this command into Terminal.
 
 ```sh
-( installer=$(mktemp -t resolve-control-install) && trap 'rm -f "$installer"' EXIT && curl -fsSL "https://raw.githubusercontent.com/bettertomorrow-dev/Resolve-Control/main/install.sh" -o "$installer" && /bin/zsh "$installer" )
+curl -fsSL https://raw.githubusercontent.com/bettertomorrow-dev/Resolve-Control/main/install.sh | zsh
 ```
 
 The installer shows the selected commit and installation path. Press Return to
@@ -48,20 +47,19 @@ Quit Resolve Control and run `./update.sh` from the installation folder.
 It shows the available revision and asks before building. Updates leave
 `mappings/` in place. The command-line updater is the current update workflow.
 
+macOS may require Accessibility again after an update because the local
+ad-hoc signature changes. If the permission is stale, select the updated
+bundle at `mappings/.app/Resolve Control.app` inside your installation in
+**System Settings → Privacy & Security → Accessibility**, then enable the
+bridge again.
+
 <details>
-<summary>Review or pin a version, repair a shortcut, and check updates</summary>
+<summary>Review the installer and advanced options</summary>
 
-For an audit, choose a full commit ID from the stable `main` history and review
-the installer, build launcher and Swift files at that revision.
+Review the installer script and source before executing them. For an
+independent review, give your assistant this prompt:
 
-```sh
-commit=PASTE_REVIEWED_40_CHARACTER_COMMIT_ID_HERE
-installer=$(mktemp -t resolve-control-install)
-curl -fsSL "https://raw.githubusercontent.com/bettertomorrow-dev/Resolve-Control/$commit/install.sh" -o "$installer" && less "$installer"
-# After reviewing the script and source
-/bin/zsh "$installer" --commit "$commit"
-rm -f "$installer"
-```
+> Review this repository and its installation script without executing them. Explain what will be installed, what permissions are required, and flag any suspicious behavior.
 
 The installer accepts `--destination "/path with spaces/Resolve Control"` and
 `--dry-run` for preflight checks. To recreate a shortcut after moving the
@@ -102,12 +100,6 @@ type or retry if the sample is inconclusive.
 For a detected relative encoder, Mapper lists observed values from both
 directions in **Resolve Mappings**. Assign each gesture separately. The
 absolute classification leaves existing assignments and MIDI matching intact.
-Previously saved wrapped jogs still use their position and step settings.
-
-Imported touch bindings still hold their key until touch-up, focus loss,
-disconnect or Stop. Returning to Resolve after focus loss requires a fresh
-touch-down. Existing rotation mappings that depend on a held touch still work.
-
 To open the built-in synthetic mapping demo from an installed copy, run
 `open -n "./Resolve Control.app" --args --mapping-demo` from its installation
 folder. This mode does not open MIDI, write mappings or deliver shortcuts.
@@ -134,13 +126,8 @@ to the app or checkout launcher.
 }
 ```
 
-New v2 files require `deviceType: "midi"`. The `uid` identifies a CoreMIDI
-endpoint and `gestures[].midi` describes its MIDI input. A future gamepad type
-can use its own identifier and input format with the same physical controls,
-gestures and bindings. This release rejects unsupported types.
-
-The reader accepts private v2 files made before this field existed as MIDI.
-Saving one writes the discriminator.
+The `deviceType` is `"midi"`. The `uid` identifies a CoreMIDI endpoint and
+`gestures[].midi` describes its MIDI input.
 
 A physical control can own several gestures and may have a detected MIDI
 `type`. Rename changes its label and keeps its ID. Each gesture has a stable ID and a MIDI recognizer. A binding maps that
@@ -149,23 +136,10 @@ ID to a shortcut with `key`, `mods`, optional `label` and optional macOS
 
 New note presses accept any positive velocity. A release recognizes note-off
 and note-on with velocity zero. A touch recognizer
-includes `midi.release` and uses its binding as a held key. An imported gated jog
-retains its legacy touch gesture ID in `legacyWhileHeld`. A wrapped jog uses
+includes `midi.release` and uses its binding as a held key. A wrapped jog uses
 address bytes and `midi.wrap` with `direction` (-1 or 1), `modulus` and
 `maxDelta`. The two directions share their limits and position. The first
 position sets the baseline. A step above the limit moves the baseline only.
-
-A future contract may define a gesture-level `condition` that references a held
-action while `midi` describes the primary gesture. This release rejects files
-with that reserved field. The editor creates individual actions.
-
-#### Import a v1 mapping
-
-Copy the v1 `device-<uid>.json` into the candidate's `mappings/` directory.
-Connect and select the matching MIDI input. Mapper loads that copy if a v2
-file is absent. Click **Save Config** to create `device-<uid>.v2.json`. Mapper leaves
-the v1 file intact and uses the v2 file on subsequent launches. An invalid v2
-file blocks loading so an older configuration cannot start by accident.
 
 Run `./"MIDI Mapper.command" --self-test` from the checkout for the native
 tests. The bridge tests use a fake key sink.

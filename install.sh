@@ -1,4 +1,6 @@
 #!/bin/zsh
+# zsh parses this entire block before running it, including when piped from curl.
+{
 set -eu
 setopt extended_glob
 
@@ -8,6 +10,9 @@ repo=${RESOLVE_CONTROL_REPO:-https://github.com/bettertomorrow-dev/Resolve-Contr
 ref=
 dry_run=false
 mode=${0:t}
+if [[ "$mode" == zsh && ! -t 0 ]]; then
+  exec </dev/tty || { print -u2 'Run the installer in an interactive Terminal.'; exit 1; }
+fi
 approved=
 destination=
 repair=false
@@ -227,7 +232,9 @@ git -C "$stage/source" checkout --detach "$ref"
 mkdir -p "$stage/mappings/.app"
 build "$stage/source" "$stage/mappings/.app/$app_name" || die 'Mapper build or self-test failed.'
 ln -s "mappings/.app/$app_name" "$stage/$app_name"
-cp -- "${0:A}" "$stage/update.sh"
+[[ -f "$stage/source/install.sh" && ! -L "$stage/source/install.sh" ]] ||
+  die 'The selected revision does not contain an installer file.'
+cp -- "$stage/source/install.sh" "$stage/update.sh"
 chmod +x "$stage/update.sh"
 check_destination
 mkdir -p "$root"
@@ -240,3 +247,4 @@ print 'For bridge setup and Accessibility, see source/README.md. Bridge activati
 if confirm 'Open Resolve Control now? [y/N]' no; then
   /usr/bin/open "$root/mappings/.app/$app_name"
 fi
+}
