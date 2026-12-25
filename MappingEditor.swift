@@ -369,7 +369,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private let status = NSTextField(labelWithString: "")
     let devices = NSPopUpButton()
     var deviceChanged: ((Int) -> Void)?
-    let bridge = MappingBridge()
+    let bridge: MappingBridge
     private let bridgeButton = NSButton(title: "Enable Resolve Bridge…", target: nil, action: nil)
     private var focusObserver: Any?
     private let controlsTable = NSTableView()
@@ -395,8 +395,9 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private var monitor: Any?
     private var endpoint: MIDIEndpointRef = 0
 
-    init(directory: URL) {
+    init(directory: URL, bridge: MappingBridge = MappingBridge()) {
         self.directory = directory
+        self.bridge = bridge
         super.init()
         updateWindowTitle()
         window.delegate = self
@@ -571,26 +572,38 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             status.stringValue = "Save your changes before enabling the bridge."
             return
         }
-        guard mapping?.controls.contains(where: { $0.shortcut != nil }) == true, endpoint != 0 else {
-            status.stringValue = "Select a device and save a mapping first."
-            return
-        }
         let confirm = NSAlert()
         confirm.messageText = "Enable shortcuts in DaVinci Resolve?"
         confirm.informativeText = "Open a copy of your timeline and close any other MIDI bridge first. Shortcuts are sent while Resolve is the active app."
         confirm.addButton(withTitle: "Enable Bridge")
         confirm.addButton(withTitle: "Cancel")
         guard confirm.runModal() == .alertFirstButtonReturn else { return }
-        guard AXIsProcessTrusted() else {
+        let accessibilityGranted = AXIsProcessTrusted()
+        if !accessibilityGranted {
             let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
+        }
+        _ = armBridge(accessibilityGranted: accessibilityGranted)
+    }
+
+    private func armBridge(accessibilityGranted: Bool) -> Bool {
+        guard !dirty else {
+            status.stringValue = "Save your changes before enabling the bridge."
+            return false
+        }
+        guard accessibilityGranted else {
             status.stringValue = "Grant Resolve Control Accessibility access, then enable the bridge again."
-            return
+            return false
         }
         bridge.arm()
         updateWindowTitle()
         bridgeButton.title = "Stop Resolve Bridge"
-        status.stringValue = "Bridge enabled · Activate Resolve to use shortcuts."
+        if mapping?.controls.contains(where: { $0.shortcut != nil }) == true {
+            status.stringValue = "Bridge enabled · Activate Resolve to use shortcuts."
+        } else {
+            status.stringValue = "Bridge enabled · No assigned shortcuts."
+        }
+        return true
     }
 
     func stopBridge() {
@@ -1238,6 +1251,48 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         default:
             return false
         }
+    }
+
+    static func verifyIdleBridge(directory: URL) {
+        var foreground: pid_t?
+        var delivered: [Bool] = []
+        let bridge = MappingBridge(target: { foreground }, deliver: { _, down, _ in delivered.append(down) })
+        let editor = MappingEditor(directory: directory, bridge: bridge)
+        let press: [UInt8] = [144, 45, 127]
+        precondition(!editor.armBridge(accessibilityGranted: false) && !bridge.enabled)
+        precondition(editor.armBridge(accessibilityGranted: true) && bridge.enabled)
+        foreground = 9
+        editor.receive(press)
+        precondition(delivered.isEmpty)
+        editor.connect(0, force: true)
+        precondition(!bridge.enabled)
+
+        editor.selectMapping(for: MIDIInputChoice(uid: 77, name: "Synthetic idle bridge"))
+        precondition(editor.armBridge(accessibilityGranted: true))
+        editor.receive(press)
+        precondition(delivered.isEmpty)
+        precondition(editor.saveChanges())
+        precondition(bridge.enabled)
+        editor.receive(press)
+        precondition(delivered.isEmpty)
+
+        editor.openMapping(at: 0)
+        editor.proposedShortcut = MappingShortcut(key: "space", mods: [])
+        precondition(editor.applyMappingEdit() && !bridge.enabled)
+        precondition(!editor.armBridge(accessibilityGranted: true))
+        editor.receive(press)
+        precondition(delivered.isEmpty)
+        precondition(editor.saveChanges())
+        precondition(editor.armBridge(accessibilityGranted: true))
+        foreground = nil
+        editor.receive(press)
+        precondition(delivered.isEmpty)
+        foreground = 9
+        editor.receive(press)
+        precondition(delivered == [true, false])
+        editor.stopBridge()
+        editor.receive(press)
+        precondition(delivered == [true, false])
     }
 
     func verifyStagedSaving(_ initial: DeviceMapping) throws {
