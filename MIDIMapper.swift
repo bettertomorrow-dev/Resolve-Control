@@ -749,6 +749,8 @@ if CommandLine.arguments.contains("--self-test") {
     let bridgeFile = directory.appendingPathComponent("bridge-test.json")
     try legacyMapping.write(to: bridgeFile)
     let bridgeMap = try DeviceMapping.read(Data(contentsOf: bridgeFile), version: 2)
+    MappingEditor.verifyIdleBridge(directory: directory)
+    print("Bridge: mock grant without a device or bindings, idle delivery, saved assignment and focus gating OK.")
     try MappingEditor(directory: directory).verifyStagedSaving(bridgeMap)
     try MappingEditor(directory: directory).verifyPhysicalControls(bridgeMap)
     try MappingEditor(directory: directory).verifyDeviceIsolation()
