@@ -7,20 +7,24 @@ We spent so long making the video that we accidentally built version 2 before po
 Resolve Control learns MIDI controls and sends assigned shortcuts through its
 built-in **Resolve Bridge**.
 
-## Install on macOS
+## Install or update on macOS
 
 You need Git and Swift from Xcode Command Line Tools or Xcode. For live
 shortcuts, connect a CoreMIDI controller and open DaVinci Resolve.
 
-Paste this command into Terminal.
+Quit Resolve Control if it is running. Paste this command into Terminal for both installation and updates.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/bettertomorrow-dev/Resolve-Control/main/install.sh | zsh
 ```
 
-The installer shows the selected commit and installation path. Press Return to
-confirm. The default folder is `~/Resolve Control`. The app builds locally
-and the installer can add a shortcut in `~/Applications`. No sudo is needed.
+The installer follows the shortcut in `~/Applications` to suggest a verified
+installation folder. Otherwise it suggests `~/Resolve Control`. Press Return
+to accept the suggested folder, or type the path to your installation.
+For a new installation, review the commit and path and press Return. The
+installer builds locally and offers a shortcut in `~/Applications`. No sudo
+is needed. For an existing installation, review the changes and type `y`
+to update. An occupied folder without a matching installation is rejected.
 
 ## Map a control and test it in Resolve
 
@@ -53,17 +57,19 @@ after confirmation. The event recorder is available under
 
 ## Update
 
-Quit Resolve Control and run `./update.sh` from the installation folder.
-It shows the available revision and asks before building. Updates leave
-`mappings/` in place. The command-line updater is the current update workflow.
+Run the [same Terminal command](#install-or-update-on-macos) and select the
+same folder. This downloads the current installer each time. Updates keep
+`mappings/` in place and require a clean source checkout and a fast-forward.
 
-Each revision has a local ad-hoc signature. macOS may require a new Accessibility
-grant after an update. After a successful interactive update, press Return to
-keep the current permission decision or enter `y` to reset it for Resolve Control
-only. A reset clears the previous decision. You still need to grant access
-manually using **Request Accessibility Access**.
+Each build has a new ad-hoc signature. macOS can show an enabled entry for
+the previous build while denying access to the new one. After installing a
+new revision, the updater resets Accessibility for Resolve Control only,
+then opens the app. Click **Request Accessibility Access**, grant access
+manually, then click **Enable Resolve Bridge**. Checks, cancelled or failed
+installations, ordinary launches and already-current updates skip the reset.
 
-If the optional reset fails, quit Resolve Control and retry in Terminal:
+If the reset fails, the new revision stays installed. Quit the app if open
+and run this command before reopening it:
 
 ```sh
 /usr/bin/tccutil reset Accessibility io.github.bettertomorrow-dev.resolve-control
@@ -89,11 +95,9 @@ The installer accepts `--destination "/path with spaces/Resolve Control"` and
 installation, check and remove the stale link, then run the installer with
 the new destination and `--repair-shortcut`.
 
-`update.sh --check` reports `latest` or `update_available` without fetching.
-`--check-details` shows the installed and remote commits. To apply a reviewed
-update, quit the app and run `update.sh --apply <remote-commit>`. The updater
-requires a clean checkout and a fast-forward. A failed build leaves the old
-app available.
+A failed build leaves the old app available. If the Accessibility reset fails
+after installation, the updated app stays closed and the command exits with
+status 1.
 
 Before reinstalling, back up `mappings/` and any local changes in `source/`.
 Move the old installation aside, install into a fresh folder and restore
