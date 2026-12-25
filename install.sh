@@ -1,0 +1,171 @@
+#!/bin/zsh
+set -eu
+setopt extended_glob
+
+repo=${RESOLVE_CONTROL_REPO:-https://github.com/bettertomorrow-dev/Resolve-Control.git}
+ref=main
+dry_run=false
+mode=${0:t}
+while (( $# )); do
+  case "$1" in
+    --dry-run) dry_run=true ;;
+    --commit)
+      shift
+      if [[ "$mode" == update.sh || ${1:-} != [[:xdigit:]]## ]]; then
+        print -u2 'Expected --commit followed by a full Git commit ID for installation.'
+        exit 2
+      fi
+      ref=$1 ;;
+    *) print -u2 "Unknown option: $1"; exit 2 ;;
+  esac
+  shift
+done
+
+die() { print -ru2 -- "$*"; exit 1; }
+
+confirm() {
+  local answer
+  printf '%s ' "$1"
+  IFS= read -r answer || return 1
+  case "$answer" in
+    [Yy]|[Yy][Ee][Ss]) return 0 ;;
+    '') [[ "$2" == yes ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+preflight() {
+  [[ "$(uname -s)" == Darwin ]] || die 'Resolve Control requires macOS.'
+  local compiler missing=0 brew_path candidate
+  if ! compiler=$(xcrun --find swiftc 2>/dev/null) || ! "$compiler" --version >/dev/null 2>&1; then
+    print -u2 'Swift is unavailable. Run xcode-select --install and finish Apple’s installation.'
+    print -u2 'https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/'
+    missing=1
+  fi
+  if ! git --version >/dev/null 2>&1; then
+    print -u2 'Git is unavailable. Install it with Apple’s Command Line Tools, then rerun the script.'
+    missing=1
+  fi
+  local hammerspoon
+  local -a candidates=( "$HOME/Applications/Hammerspoon.app" /Applications/Hammerspoon.app )
+  if [[ -n "${RESOLVE_CONTROL_HAMMERSPOON:-}" ]]; then
+    candidates=( "$RESOLVE_CONTROL_HAMMERSPOON" )
+  fi
+  for hammerspoon in "${candidates[@]}"; do
+    [[ -x "$hammerspoon/Contents/MacOS/Hammerspoon" ]] && break
+  done
+  if [[ ! -x "$hammerspoon/Contents/MacOS/Hammerspoon" ]]; then
+    print -u2 'Install Hammerspoon from https://www.hammerspoon.org/v1/ and rerun the script.'
+    brew_path=$(command -v brew || true)
+    for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+      [[ -n "$brew_path" ]] && break
+      if [[ -x "$candidate" ]]; then brew_path=$candidate; fi
+    done
+    if [[ -n "$brew_path" ]]; then
+      print -u2 "With your existing Homebrew, you can also run: $brew_path install --cask hammerspoon"
+    fi
+    missing=1
+  fi
+  (( missing == 0 ))
+}
+
+build() {
+  local checkout=$1 destination=$2
+  (cd "$checkout" && ./MIDI\ Mapper.command --self-test)
+  mv "$checkout/.scratch/MIDI Mapper.app" "$destination"
+}
+
+if [[ "$mode" == update.sh ]]; then
+  root=${0:A:h}
+  print -r -- "Update: $root"
+else
+  root="$PWD/Resolve Control"
+  print -r -- "Install: $root"
+fi
+
+if [[ "$ref" != main && ( ${#ref} != 40 || "$ref" != [[:xdigit:]]## ) ]]; then
+  die 'Use a full 40-character commit ID.'
+fi
+preflight || exit 1
+if $dry_run; then
+  print 'Preflight passed. No files written.'
+  exit 0
+fi
+
+stage=
+lock=
+backup=
+live_app=
+cleanup() {
+  if [[ -n "$backup" && -e "$backup" ]]; then
+    if [[ -e "$live_app" ]]; then mv "$live_app" "$stage/rejected.app" || return; fi
+    mv "$backup" "$live_app" || return
+  fi
+  if [[ -n "$stage" ]]; then rm -rf -- "$stage"; fi
+  if [[ -n "$lock" ]]; then rmdir "$lock"; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [[ "$mode" == update.sh ]]; then
+  source_dir="$root/source"
+  live_app="$root/mappings/.app/MIDI Mapper.app"
+  [[ -d "$source_dir/.git" && -d "$live_app" ]] || die 'Installation is incomplete.'
+  mkdir "$root/.update-lock" || die 'Another update is running or left a lock.'
+  lock="$root/.update-lock"
+  [[ -z "$(git -C "$source_dir" status --porcelain --untracked-files=all)" ]] ||
+    die 'Source has local edits. Back them up or stash them before updating.'
+  current=$(git -C "$source_dir" rev-parse HEAD)
+  git -C "$source_dir" fetch --no-tags origin refs/heads/main
+  target=$(git -C "$source_dir" rev-parse FETCH_HEAD)
+  print "Installed: $current"
+  print "Stable main: $target"
+  [[ "$current" != "$target" ]] || { print 'Already current.'; exit 0; }
+  git -C "$source_dir" merge-base --is-ancestor "$current" "$target" ||
+    die 'Source has local commits or main was rewritten. Update requires a fast-forward.'
+  git -C "$source_dir" log --oneline "$current..$target"
+  confirm 'Build and install this update? [Y/n]' yes || exit 0
+  stage=$(mktemp -d "$root/.update.XXXXXXXX")
+  git clone --quiet --no-checkout -- "$source_dir" "$stage/source"
+  git -C "$stage/source" fetch --quiet "$source_dir" "$target"
+  git -C "$stage/source" checkout --quiet --detach "$target"
+  build "$stage/source" "$stage/new.app"
+  [[ "$(git -C "$source_dir" rev-parse HEAD)" == "$current" &&
+     -z "$(git -C "$source_dir" status --porcelain --untracked-files=all)" ]] ||
+    die 'Source changed during the build. Rerun the updater.'
+  mv "$live_app" "$stage/previous.app"
+  backup="$stage/previous.app"
+  mv "$stage/new.app" "$live_app"
+  git -C "$source_dir" merge --ff-only --no-overwrite-ignore "$target"
+  backup=
+  print "Updated to $target. Reopen MIDI Mapper to use it."
+  exit 0
+fi
+
+[[ ! -e "$root" && ! -L "$root" ]] || die "Already exists: $root. Use its update.sh or choose another directory."
+confirm 'Install here? [Y/n]' yes || exit 0
+stage=$(mktemp -d "$PWD/.resolve-control.XXXXXXXX")
+git clone --branch main -- "$repo" "$stage/source"
+if [[ "$ref" != main ]]; then git -C "$stage/source" checkout --detach "$ref"; fi
+mkdir -p "$stage/mappings/.app"
+build "$stage/source" "$stage/mappings/.app/MIDI Mapper.app"
+ln -s 'mappings/.app/MIDI Mapper.app' "$stage/MIDI Mapper.app"
+cp -- "${0:A}" "$stage/update.sh"
+chmod +x "$stage/update.sh"
+mkdir "$root" || die "Destination already exists: $root"
+mv "$stage/"* "$root/"
+print -r -- "Installed: $root"
+
+applications="$HOME/Applications"
+shortcut="$applications/MIDI Mapper.app"
+if [[ -e "$shortcut" || -L "$shortcut" ]]; then
+  print -r -- "Existing shortcut or app kept: $shortcut"
+elif confirm "Create a shortcut at $shortcut? No sudo required. [y/N]" no; then
+  mkdir -p "$applications"
+  ln -sh "$root/MIDI Mapper.app" "$shortcut" || print -u2 'Could not create the shortcut.'
+fi
+print 'For bridge setup and Accessibility, see source/README.md. Bridge activation is manual.'
+if confirm 'Open MIDI Mapper now? [y/N]' no; then
+  /usr/bin/open "$root/mappings/.app/MIDI Mapper.app"
+fi

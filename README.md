@@ -14,6 +14,63 @@ The demonstrated setup uses the S2 Mk3 in MIDI mode. MIDI Mapper records its eve
 - Xcode Command Line Tools or Xcode with a working `swiftc` to build MIDI Mapper. [Apple setup](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/)
 - An S2 Mk3 with firmware that supports MIDI mode. The Mapper window looks for a CoreMIDI source named like a Traktor Kontrol S2. Other controllers can be tried through Hammerspoon capture, with compatibility checked per device.
 
+## Install from source
+
+We currently distribute Resolve Control as source code because we don't have an Apple
+Developer membership to sign and notarize prebuilt macOS apps. If you'd like to support
+the project and help us offer ready-to-install builds for everyone, donations are very welcome.
+
+Open Terminal in the folder where you want `Resolve Control/`. Copy a full commit
+ID from the project's stable `main` history and substitute it below. Review that
+revision on GitHub, including the build launcher and Swift source. A coding agent
+can help explain the code. Review its findings against the source before running it.
+
+```sh
+commit=PASTE_REVIEWED_40_CHARACTER_COMMIT_ID_HERE
+installer=$(mktemp -t resolve-control-install)
+curl --fail --location --output "$installer" \
+  "https://raw.githubusercontent.com/bettertomorrow-dev/Resolve-Control/$commit/install.sh"
+less "$installer"
+# After reviewing the script and source:
+/bin/zsh "$installer" --commit "$commit"
+```
+
+The installer shows the destination before asking for confirmation. Use `--dry-run`
+with the same command to check dependencies without cloning or installing.
+If a dependency is missing, follow the installer’s instructions and rerun it.
+Homebrew is optional. The installer uses your existing developer tools and needs no sudo.
+
+Open `MIDI Mapper.app` in Finder. The installer can also create a shortcut in
+`~/Applications` if you opt in. The real bundle lives at
+`mappings/.app/MIDI Mapper.app` so the current Mapper saves its JSON in
+`mappings/`. Treat `mappings/` as user data and `source/` as the Git checkout.
+The shared JSON location is `mappings/signals.local.json`. Any mapping prototype
+that changes how Mapper locates its data should preserve this installed path.
+
+## Update or reinstall
+
+Quit MIDI Mapper, then run `./update.sh` inside the installation. It fetches
+`main` from the checkout's origin and shows the commit IDs and changes before
+asking to build. It builds and runs the Mapper self-test in a temporary directory.
+A failed build or self-test leaves the old app and mappings in place. The updater
+requires a clean, fast-forwardable checkout. Back up or stash local edits before
+retrying. Updates run only when you call the script.
+
+To reinstall, quit Mapper and back up your mappings and any local source changes.
+Move the old Resolve Control folder aside, then run the installer again in its
+parent folder. Restore your mapping JSON and any local bridge configuration from
+the backup. Keep the backup until you verify the new installation. For removal,
+stop any bridge session you started and move the installation to Trash. If you
+created a shortcut in `~/Applications`, remove it only after checking its target.
+
+## Connect Hammerspoon manually
+
+Use the console-only steps below with `source/resolve-midi.lua`. Keep your private
+bridge Lua file in `mappings/` and pass its absolute path to `start`. The current
+bridge reads Lua bindings. Use Mapper's JSON as a reference when creating them.
+Grant Hammerspoon Accessibility only when you are ready for a live test on a copy
+of a timeline. Installation and updates leave your Hammerspoon configuration alone.
+
 ## Set up on a Mac
 
 1. Open a terminal in the project folder. Run `./"MIDI Mapper.command" --self-test` to build and check Mapper without opening its window.
