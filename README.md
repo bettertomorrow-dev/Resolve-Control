@@ -27,7 +27,7 @@ and the installer can add a shortcut in `~/Applications`. No sudo is needed.
 1. Connect your controller. For the Traktor S2 Mk3, hold the left **FLX** button while connecting USB and look for the green pad flash. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
 2. Open **Resolve Control.app** and choose your device. Operate a button or jog. Its row appears in **MIDI Controls**. Click its name to edit it.
 3. In **Resolve Mappings**, open the row’s **…** menu. Choose **Assign Shortcut…**, press the shortcut, click **Apply**, then click **Save Config**.
-4. Open a copy of your timeline in Resolve. In Resolve Control, click **Enable Resolve Bridge…** and confirm. If macOS asks for Accessibility, grant it to the installed **Resolve Control** app, then enable the bridge again. If the prompt repeats, quit and reopen that same bundle.
+4. Open a copy of your timeline in Resolve. If the app shows **Request Accessibility Access**, click it, grant access to the installed **Resolve Control** app in System Settings, and return to the app. When the button says **Enable Resolve Bridge**, click it and confirm.
 5. Bring Resolve to the foreground, focus the copied timeline, and operate the mapped control. Click **Stop Resolve Bridge** or quit Resolve Control when done.
 
 Learning controls and saving mappings require no Accessibility grant. The
@@ -49,7 +49,7 @@ It shows the available revision and asks before building. Updates leave
 
 macOS may ask for Accessibility again after an update because each build is
 signed locally with an ad-hoc signature. Enable the bridge to show the macOS
-permission prompt. Grant access to **Resolve Control** in
+permission prompt with **Request Accessibility Access**. Grant access to **Resolve Control** in
 **System Settings → Privacy & Security → Accessibility**, then enable the
 bridge again. After an interactive update, the updater offers to reset
 Accessibility for Resolve Control. The default keeps your current decision.

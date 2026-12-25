@@ -396,6 +396,7 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             editor.connect(source)
         }
+        editor.refreshBridgeAuthorization(periodic: true)
         editor.bridge.focusChanged()
         status.stringValue = midiError != noErr ? "CoreMIDI error \(midiError)" :
             source == 0 ? "Choose a MIDI input in Resolve Control." : "Connected: \(deviceName(source))"
@@ -750,7 +751,7 @@ if CommandLine.arguments.contains("--self-test") {
     try legacyMapping.write(to: bridgeFile)
     let bridgeMap = try DeviceMapping.read(Data(contentsOf: bridgeFile), version: 2)
     MappingEditor.verifyIdleBridge(directory: directory)
-    print("Bridge: mock grant without a device or bindings, idle delivery, saved assignment and focus gating OK.")
+    print("Bridge: request, enable, stop and revoked trust; idle and saved-assignment delivery OK.")
     try MappingEditor(directory: directory).verifyStagedSaving(bridgeMap)
     try MappingEditor(directory: directory).verifyPhysicalControls(bridgeMap)
     try MappingEditor(directory: directory).verifyDeviceIsolation()
