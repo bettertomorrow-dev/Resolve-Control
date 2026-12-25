@@ -398,7 +398,7 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         editor.bridge.focusChanged()
         status.stringValue = midiError != noErr ? "CoreMIDI error \(midiError)" :
-            source == 0 ? "Choose an input in Controls & Mappings." : "Connected: \(deviceName(source))"
+            source == 0 ? "Choose a MIDI input in Resolve Control." : "Connected: \(deviceName(source))"
         updateDraft()
         record.isEnabled = source != 0 || recorder.started != nil
         save.isEnabled = recorder.started == nil && recorder.count > 0 && !fileError
@@ -751,6 +751,8 @@ if CommandLine.arguments.contains("--self-test") {
     let bridgeMap = try DeviceMapping.read(Data(contentsOf: bridgeFile), version: 2)
     try MappingEditor(directory: directory).verifyStagedSaving(bridgeMap)
     try MappingEditor(directory: directory).verifyPhysicalControls(bridgeMap)
+    try MappingEditor(directory: directory).verifyDeviceIsolation()
+    print("Device isolation: switch, discover, assign, save and reopen independent overlapping input and shortcut OK.")
     try MappingEditor(directory: directory).verifyReservedCondition()
     print("JSON contract: reserved composite condition rejected without changing the file.")
     let testedEditor = MappingEditor(directory: directory)

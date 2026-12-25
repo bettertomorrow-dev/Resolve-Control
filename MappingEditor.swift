@@ -428,7 +428,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         func button(_ title: String, _ action: Selector) -> NSButton {
             NSButton(title: title, target: self, action: action)
         }
-        func table(_ table: NSTableView, columns: [(String, CGFloat)], height: CGFloat? = nil) -> NSScrollView {
+        func table(_ table: NSTableView, columns: [(String, CGFloat)]) -> NSScrollView {
             for (title, width) in columns {
                 let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(title))
                 column.title = title
@@ -450,7 +450,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             let scroll = NSScrollView()
             scroll.hasVerticalScroller = true
             scroll.documentView = table
-            if let height { scroll.heightAnchor.constraint(equalToConstant: height).isActive = true }
             return scroll
         }
         let controlList = table(controlsTable, columns: [
@@ -469,7 +468,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         }
         let mappingScroll = table(mappingsTable, columns: [
             ("Hardware Gesture", 240), ("Shortcut", 100), ("Mapping Label", 110), ("Actions", 128),
-        ], height: 156)
+        ])
+        mappingScroll.setContentHuggingPriority(.defaultLow, for: .vertical)
         mappingsTable.rowHeight = 24
         mappingsTable.allowsColumnReordering = false
         mappingsTable.columnAutoresizingStyle = .noColumnAutoresizing
@@ -493,7 +493,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             button("Apply", #selector(applyMapping)), button("Cancel", #selector(cancelMapping)),
         ]))
         mappingEditor.isHidden = true
-        tab("Resolve Mappings", [mappingScroll, mappingEditor])
+        tab("Resolve Mappings", [mappingScroll, mappingEditor], fillsHeight: true)
         if let page = tabs.tabViewItem(at: 1).view {
             mappingScroll.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -28).isActive = true
             mappingEditor.widthAnchor.constraint(equalTo: mappingScroll.widthAnchor).isActive = true
@@ -625,6 +625,10 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             status.stringValue = "Ready to learn MIDI"
             return
         }
+        selectMapping(for: device.map { MIDIInputChoice(uid: uid, name: $0) })
+    }
+
+    private func selectMapping(for device: MIDIInputChoice?) {
         counts.removeAll()
         ignoredAddresses.removeAll()
         mapping = nil
@@ -637,7 +641,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             status.stringValue = "Choose a connected MIDI device."
             return
         }
-        load(device: device, uid: uid)
+        load(device: device.name, uid: device.uid)
     }
 
     private func load(device: String, uid: Int32) {
@@ -1350,6 +1354,59 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         precondition(numberOfRows(in: mappingsTable) == count && mapping?.controls[index].label == "Spare pad")
     }
 
+    func verifyDeviceIsolation() throws {
+        let first = MIDIInputChoice(uid: 51, name: "Synthetic First")
+        let second = MIDIInputChoice(uid: 52, name: "Synthetic Second")
+        let choices = [first, second]
+        updateDevices(["Choose MIDI Device"] + choices.map(\.name), selection: 0)
+        deviceChanged = { [weak self] index in
+            guard let self, self.prepareDeviceChange() else { return }
+            self.selectMapping(for: choices[index - 1])
+        }
+        let sharedMessage: [UInt8] = [145, 30, 127]
+        let sharedShortcut = MappingShortcut(key: "space", mods: [])
+        func select(_ index: Int) {
+            devices.selectItem(at: index)
+            selectDevice()
+        }
+        func assignAndSave() {
+            openMapping(at: 0)
+            proposedShortcut = sharedShortcut
+            let applied = applyMappingEdit()
+            precondition(applied)
+            saveDeviceMapping()
+            precondition(!dirty)
+        }
+        select(1)
+        receive(sharedMessage)
+        stageRename("Untitled", to: "First pad")
+        precondition(numberOfRows(in: controlsTable) == 1 && numberOfRows(in: mappingsTable) == 2)
+        assignAndSave()
+        let firstURL = directory.appendingPathComponent("device-51.v2.json")
+        let original = try Data(contentsOf: firstURL)
+        select(2)
+        precondition(mapping?.uid == second.uid)
+        precondition(numberOfRows(in: controlsTable) == 0 && numberOfRows(in: mappingsTable) == 0)
+        receive(sharedMessage)
+        stageRename("Untitled", to: "Second pad")
+        receive([176, 6, 1])
+        precondition(numberOfRows(in: controlsTable) == 2 && numberOfRows(in: mappingsTable) == 3)
+        assignAndSave()
+        let unchanged = try Data(contentsOf: firstURL)
+        precondition(original == unchanged)
+        select(1)
+        precondition(physicalNames == ["First pad"] && mapping?.controls.count == 2)
+        precondition(mapping?.controls[0].shortcut == sharedShortcut)
+        let firstControl = mapping?.controls[0].controlID
+        select(2)
+        precondition(physicalNames.count == 2 && physicalNames.first == "Second pad")
+        precondition(mapping?.controls[0].shortcut == sharedShortcut && mapping?.controls[0].controlID != firstControl)
+        selectMapping(for: MIDIInputChoice(uid: first.uid, name: "Mismatched endpoint"))
+        precondition(mapping == nil && file == nil)
+        precondition(status.stringValue.contains("identity"))
+        precondition(!bridge.enabled)
+    }
+
     func captureTestTabs(to directory: URL) throws {
         window.center()
         window.orderBack(nil)
@@ -1373,14 +1430,26 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                 throw MappingError(message: "Could not capture \(title).")
             }
         }
-        for (index, title) in ["Controls", "Mappings"].enumerated() {
-            tabs.selectTabViewItem(at: index)
-            if index == 1, let mapping, !mapping.controls.isEmpty { openMapping(at: 0) }
-            try capture(window, as: title)
+        let originalSize = window.contentView?.bounds.size ?? .zero
+        tabs.selectTabViewItem(at: 0)
+        try capture(window, as: "Controls")
+        tabs.selectTabViewItem(at: 1)
+        try capture(window, as: "Mappings")
+        let closedHeight = mappingsTable.enclosingScrollView?.frame.height ?? 0
+        if let mapping, !mapping.controls.isEmpty { openMapping(at: 0) }
+        try capture(window, as: "Mappings Editing")
+        let editingHeight = mappingsTable.enclosingScrollView?.frame.height ?? 0
+        precondition(abs(closedHeight - editingHeight - mappingEditor.frame.height - 12) < 1)
+        window.setContentSize(NSSize(width: originalSize.width, height: originalSize.height + 160))
+        try capture(window, as: "Mappings Tall")
+        let tallEditingHeight = mappingsTable.enclosingScrollView?.frame.height ?? 0
+        precondition(abs(tallEditingHeight - editingHeight - 160) < 1)
+        if let content = window.contentView {
+            precondition(content.bounds.contains(saveButton.convert(saveButton.bounds, to: content)))
         }
         cancelMapping()
+        window.setContentSize(originalSize)
         tabs.selectTabViewItem(at: 0)
-        let originalSize = window.contentView?.bounds.size ?? .zero
         window.contentView?.layoutSubtreeIfNeeded()
         let originalTableHeight = controlsTable.enclosingScrollView?.frame.height ?? 0
         window.setContentSize(NSSize(width: originalSize.width, height: originalSize.height + 160))

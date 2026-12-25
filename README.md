@@ -117,6 +117,9 @@ Use the CLI for updates. This build has no updater menu.
 6. On a copied Resolve timeline, close any active Hammerspoon MIDI bridge. In Mapper, click **Enable Resolve Bridge…** and confirm. If macOS asks for Accessibility access, grant it to **MIDI Mapper** and enable the bridge again.
 7. Bring Resolve to the foreground and press the pad. Click **Stop Resolve Bridge** or quit Mapper to end the session.
 
+Both tabs show the device selected in the header. Each device has its own file.
+Different devices can use the same MIDI message and the same Resolve shortcut.
+
 **Clear** returns a gesture to **Unassigned**. To remove the physical control
 and its shortcuts, choose **Remove Control…** from the row's **…** menu in
 **MIDI Controls**. The app asks for confirmation before staging the removal.
