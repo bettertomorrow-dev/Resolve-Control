@@ -4,6 +4,8 @@
 
 Resolve Control is an experimental macOS project for controlling DaVinci Resolve with external devices. It currently supports MIDI, with a demonstrated setup using the Traktor Kontrol S2 Mk3.
 
+The video shows the original Hammerspoon-based prototype. This updated version has a built-in Resolve Bridge, so Hammerspoon is no longer required for the main workflow.
+
 Gamepad support and a possible Salai integration are ideas for future exploration.
 
 ## Requirements
@@ -11,10 +13,14 @@ Gamepad support and a possible Salai integration are ideas for future exploratio
 - macOS with Git and Swift from Xcode Command Line Tools or Xcode.
 - A CoreMIDI controller and DaVinci Resolve for live shortcut delivery.
 
-MIDI Mapper can learn controls, save shortcuts and run its native Resolve
-bridge without Hammerspoon. Only live delivery needs Accessibility for MIDI
-Mapper. The legacy Lua bridge requires Hammerspoon and its own Accessibility
-grant for live delivery.
+MIDI Mapper needs Accessibility only for live shortcuts. Learning controls
+and saving mappings work without it. The bridge starts off. Click
+**Enable Resolve Bridge…** to opt in. It sends keyboard events only while
+DaVinci Resolve is the active app. Click **Stop Resolve Bridge** or quit Mapper
+to end the session.
+
+The optional legacy Lua workflow requires Hammerspoon. It needs its own
+Accessibility grant for live shortcuts.
 
 ## Install from source
 
@@ -131,7 +137,7 @@ Mapper sends shortcuts to the foreground Resolve process. It cannot identify the
 
 The older event recorder is available under **MIDI Mapper → Signal Recorder**. An existing verified Hammerspoon setup can still use its Lua mapping through the workflow below.
 
-## Existing Hammerspoon setup
+## Optional legacy Hammerspoon setup
 
 Use `source/resolve-midi.lua` from the installation and keep your private Lua
 mapping in `mappings/`. Pass its absolute path as the second argument to
@@ -145,11 +151,11 @@ mapping in `mappings/`. Pass its absolute path as the second argument to
    ```
 
 2. Run `resolveMidiTrial.capture("exact source name")`. Record presses, releases and both jog directions separately. Use these Hammerspoon fields for the mapping. Run `resolveMidiTrial.stop()` when done. [Hammerspoon MIDI API](https://www.hammerspoon.org/docs/hs.midi.html)
-3. If `mapping.local.lua` is absent, create it with `cp -n mapping.example.lua mapping.local.lua`. If it already exists, create a new ignored file such as `mapping.trial.local.lua`. Pass that file's absolute path as the second argument to each `start()` call. Set `device` and add a single PLAY press binding. Leave the other binding lists empty and keep `verified = false`. Use the [setup prompt](SETUP-PROMPT.md) to turn captured events into bindings. Mapper's JSON is a reference for this step.
-4. Run `resolveMidiTrial.start("dry", "/absolute/path/to/mapping.local.lua")`. Confirm that pressing PLAY prints one `play` action. Check that release and hold add no actions. Run `resolveMidiTrial.stop()`.
+3. Copy `mapping.example.lua` to a new ignored file such as `mapping.trial.local.lua`. Keep your existing mapping intact. Replace the sample path in both commands below with your trial file's absolute path. Set `device` and add a single PLAY press binding. Leave the other binding lists empty and keep `verified = false`. Use the [setup prompt](SETUP-PROMPT.md) to turn captured events into bindings. Mapper's JSON is a reference for this step.
+4. Run `resolveMidiTrial.start("dry", "/absolute/path/to/mapping.trial.local.lua")`. Confirm that pressing PLAY prints one `play` action. Check that release and hold add no actions. Run `resolveMidiTrial.stop()`.
 5. Open Resolve on the **Edit** page with a disposable copy of a timeline. Click the timeline and manually verify the PLAY shortcut there. The bridge checks the active app. It cannot tell which timeline or panel has focus.
 6. Grant **Hammerspoon** access in **System Settings → Privacy & Security → Accessibility** for the live test. Confirm with `hs.accessibilityState(false)` in its console. Capture and dry tests do not require this grant. [Hammerspoon Accessibility API](https://www.hammerspoon.org/docs/hs.html#accessibilityState)
-7. Set `verified = true` for the one-action mapping. In the console run `resolveMidiTrial.start("live", "/absolute/path/to/mapping.local.lua")`, then focus the test timeline. Verify PLAY starts and stops playback. Switch away and verify pressing PLAY has no effect on Resolve. Run `resolveMidiTrial.stop()` before returning to real work. Set `verified = false` again before adding controls.
+7. Set `verified = true` for the one-action mapping. In the console run `resolveMidiTrial.start("live", "/absolute/path/to/mapping.trial.local.lua")`, then focus the test timeline. Verify PLAY starts and stops playback. Switch away and verify pressing PLAY has no effect on Resolve. Run `resolveMidiTrial.stop()` before returning to real work. Set `verified = false` again before adding controls.
 
 For later controls, repeat dry and live checks on the copy. Jog should move the playhead by frames. Test split at the playhead and one-frame nudges with a selected clip and room on both sides. Verify all corresponding shortcuts in Resolve's **Keyboard Customization**.
 
