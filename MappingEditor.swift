@@ -404,7 +404,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         window.delegate = self
         window.isReleasedWhenClosed = false
         shortcutLabel.placeholderString = "Optional mapping label"
-        func tab(_ title: String, _ rows: [NSView]) {
+        func tab(_ title: String, _ rows: [NSView], fillsHeight: Bool = false) {
             let item = NSTabViewItem(identifier: title)
             item.label = title
             let stack = NSStackView(views: rows)
@@ -419,13 +419,16 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                 stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
                 stack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -14),
             ])
+            if fillsHeight {
+                stack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -14).isActive = true
+            }
             item.view = view
             tabs.addTabViewItem(item)
         }
         func button(_ title: String, _ action: Selector) -> NSButton {
             NSButton(title: title, target: self, action: action)
         }
-        func table(_ table: NSTableView, columns: [(String, CGFloat)], height: CGFloat) -> NSScrollView {
+        func table(_ table: NSTableView, columns: [(String, CGFloat)], height: CGFloat? = nil) -> NSScrollView {
             for (title, width) in columns {
                 let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(title))
                 column.title = title
@@ -447,12 +450,12 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             let scroll = NSScrollView()
             scroll.hasVerticalScroller = true
             scroll.documentView = table
-            scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
+            if let height { scroll.heightAnchor.constraint(equalToConstant: height).isActive = true }
             return scroll
         }
         let controlList = table(controlsTable, columns: [
             ("MIDI Message", 112), ("Qty", 45), ("Control Type", 225), ("Name", 185), ("…", 42),
-        ], height: 330)
+        ])
         controlsTable.rowHeight = 26
         controlsTable.allowsColumnReordering = false
         controlsTable.columnAutoresizingStyle = .noColumnAutoresizing
@@ -460,7 +463,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             column.minWidth = 34
             column.resizingMask = []
         }
-        tab("MIDI Controls", [controlList])
+        tab("MIDI Controls", [controlList], fillsHeight: true)
         if let page = tabs.tabViewItem(at: 0).view {
             controlList.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -28).isActive = true
         }
@@ -512,7 +515,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         content.spacing = 8
         content.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
         tabs.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -32).isActive = true
-        tabs.heightAnchor.constraint(equalToConstant: 395).isActive = true
+        tabs.heightAnchor.constraint(greaterThanOrEqualToConstant: 395).isActive = true
+        tabs.setContentHuggingPriority(.defaultLow, for: .vertical)
         window.contentView = content
         window.contentMinSize = NSSize(width: 555, height: 570)
         sizeMappingColumns()
@@ -1376,6 +1380,14 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         }
         cancelMapping()
         tabs.selectTabViewItem(at: 0)
+        let originalSize = window.contentView?.bounds.size ?? .zero
+        window.contentView?.layoutSubtreeIfNeeded()
+        let originalTableHeight = controlsTable.enclosingScrollView?.frame.height ?? 0
+        window.setContentSize(NSSize(width: originalSize.width, height: originalSize.height + 160))
+        try capture(window, as: "Controls Tall")
+        let tallTableHeight = controlsTable.enclosingScrollView?.frame.height ?? 0
+        precondition(abs(tallTableHeight - originalTableHeight - 160) < 1)
+        window.setContentSize(originalSize)
         if let row = physicalNames.indices.first(where: { row in
             physicalControl(at: row).map(displayedType) == .controlChange
         }), let control = physicalControl(at: row), let address = hardwareAddress(control.bytes) {
