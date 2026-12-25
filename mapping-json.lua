@@ -58,8 +58,11 @@ local function adaptV2(config)
     checkFields(config, {version = true, device = true, uid = true, physicalControls = true,
         gestures = true, bindings = true})
     local hardware, names, ids, controls = {}, {}, {}, {}
+    local types = {["Note On/Off"] = true, ["Control Change"] = true, ["Control Change Absolute"] = true,
+        ["Control Change Relative"] = true, ["Pitch Bend"] = true}
     for _, item in ipairs(array(config.physicalControls)) do
-        checkFields(item, {id = true, label = true})
+        checkFields(item, {id = true, label = true, type = true})
+        assert(item.type == nil or types[item.type], "Unknown MIDI control type")
         assert(nonempty(item.id) and nonempty(item.label) and not hardware[item.id] and not names[item.label],
             "Invalid or duplicate physical control")
         hardware[item.id], names[item.label] = false, true

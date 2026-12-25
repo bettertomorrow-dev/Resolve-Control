@@ -56,7 +56,7 @@ print("OK: JSON contract, independent devices, conflicts, press/release, relativ
 
 local v2 = {
     version = 2, uid = 5, device = "Synthetic v2",
-    physicalControls = {{id = "wheel", label = "Right jog"}},
+    physicalControls = {{id = "wheel", label = "Right jog", type = "Control Change Relative"}},
     gestures = {
         {id = "down", controlID = "wheel", label = "Touch", midi = {bytes = {144, 2, 100}, release = {128, 2, 0}}},
         {id = "turn", controlID = "wheel", label = "Clockwise", midi = {bytes = rotate}, legacyWhileHeld = "down"},

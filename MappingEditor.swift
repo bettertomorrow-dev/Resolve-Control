@@ -38,6 +38,63 @@ struct WrappedJog: Codable, Equatable {
     let maxDelta: Int
 }
 
+enum MIDIControlType: String, Codable {
+    case note = "Note On/Off"
+    case controlChange = "Control Change"
+    case absolute = "Control Change Absolute"
+    case relative = "Control Change Relative"
+    case pitchBend = "Pitch Bend"
+}
+
+private func hardwareAddress(_ bytes: [UInt8]) -> [UInt8]? {
+    guard let status = bytes.first, bytes.count >= 2 else { return nil }
+    switch status >> 4 {
+    case 8, 9: return [0x90 | (status & 0x0F), bytes[1]]
+    case 11: return [status, bytes[1]]
+    case 14: return [status]
+    default: return nil
+    }
+}
+
+private struct CCDetection {
+    let address: [UInt8]
+    var count = 0
+    var samples: [UInt8] = []
+
+    mutating func receive(_ packet: [UInt8]) {
+        guard packet.count == 3, hardwareAddress(packet) == address else { return }
+        count += 1
+        if samples.count == 128 { samples.removeFirst() }
+        samples.append(packet[2])
+    }
+
+    var result: MIDIControlType? {
+        let values = Set(samples)
+        guard samples.count >= 8 else { return nil }
+        if values.count >= 8, let low = values.min(), let high = values.max(), low <= 16, high >= 111 {
+            let rising = zip(samples, samples.dropFirst()).filter { $0 < $1 }.count
+            let falling = zip(samples, samples.dropFirst()).filter { $0 > $1 }.count
+            if rising >= 3 && falling >= 3 { return .absolute }
+        }
+        return relativeValues == nil ? nil : .relative
+    }
+
+    var relativeValues: [UInt8]? {
+        let bands: [(ClosedRange<UInt8>, ClosedRange<UInt8>)] = [
+            (1...7, 121...127), (57...63, 65...71), (1...7, 65...71),
+        ]
+        for (lower, upper) in bands {
+            let low = samples.filter(lower.contains)
+            let high = samples.filter(upper.contains)
+            guard low.count >= 3, high.count >= 3, low.count + high.count == samples.count,
+                  Set(samples).count <= 4 else { continue }
+            let changes = zip(samples, samples.dropFirst()).filter { lower.contains($0) != lower.contains($1) }.count
+            if changes >= 1, let first = low.first, let second = high.first { return [first, second] }
+        }
+        return nil
+    }
+}
+
 struct MappingControl: Codable {
     var label: String
     let bytes: [UInt8]
@@ -48,6 +105,7 @@ struct MappingControl: Codable {
     var physicalControl: String?
     var hardwareID: String?
     var gestureID: String?
+    var controlType: MIDIControlType?
     var id: String { gestureID ?? label }
     var controlID: String { hardwareID ?? "legacy:" + physicalName }
     var physicalName: String { physicalControl ?? label }
@@ -147,6 +205,7 @@ private struct DeviceMappingDocument: Codable {
     struct PhysicalControl: Codable {
         let id: String
         let label: String
+        let type: MIDIControlType?
     }
 
     struct Gesture: Codable {
@@ -177,7 +236,7 @@ private struct DeviceMappingDocument: Codable {
         var seen = Set<String>()
         physicalControls = mapping.controls.compactMap { control in
             guard seen.insert(control.controlID).inserted else { return nil }
-            return PhysicalControl(id: control.controlID, label: control.physicalName)
+            return PhysicalControl(id: control.controlID, label: control.physicalName, type: control.controlType)
         }
         gestures = mapping.controls.map {
             Gesture(id: $0.id, controlID: $0.controlID, label: $0.label,
@@ -190,11 +249,11 @@ private struct DeviceMappingDocument: Codable {
     }
 
     func runtimeMapping() throws -> DeviceMapping {
-        var names: [String: String] = [:]
+        var hardware: [String: PhysicalControl] = [:]
         var usedNames = Set<String>()
         for control in physicalControls {
             guard !control.id.isEmpty, !control.label.isEmpty,
-                  names.updateValue(control.label, forKey: control.id) == nil,
+                  hardware.updateValue(control, forKey: control.id) == nil,
                   usedNames.insert(control.label).inserted else {
                 throw MappingError(message: "Invalid or duplicate physical control.")
             }
@@ -202,13 +261,14 @@ private struct DeviceMappingDocument: Codable {
         let gestureIDs = Set(gestures.map(\.id))
         guard gestureIDs.count == gestures.count, !gestureIDs.contains(""),
               Set(bindings.keys).isSubset(of: gestureIDs),
-              Set(gestures.map(\.controlID)) == Set(names.keys) else {
+              Set(gestures.map(\.controlID)) == Set(hardware.keys) else {
             throw MappingError(message: "Invalid gesture or binding reference.")
         }
         let controls = gestures.map {
             MappingControl(label: $0.label, bytes: $0.midi.bytes, release: $0.midi.release,
                            whileHeld: $0.legacyWhileHeld, shortcut: bindings[$0.id], wrap: $0.midi.wrap,
-                           physicalControl: names[$0.controlID], hardwareID: $0.controlID, gestureID: $0.id)
+                           physicalControl: hardware[$0.controlID]?.label, hardwareID: $0.controlID,
+                           gestureID: $0.id, controlType: hardware[$0.controlID]?.type)
         }
         return DeviceMapping(device: device, uid: uid, controls: controls)
     }
@@ -239,7 +299,7 @@ extension DeviceMapping {
                   let bindings = object["bindings"] as? [String: [String: Any]] else {
                 throw MappingError(message: "Invalid device mapping file.")
             }
-            try checkFields(controls, allowed: ["id", "label"])
+            try checkFields(controls, allowed: ["id", "label", "type"])
             try checkFields(gestures, allowed: ["id", "controlID", "label", "midi", "legacyWhileHeld"])
             try checkFields(gestures.compactMap { $0["midi"] as? [String: Any] }, allowed: ["bytes", "release", "wrap"])
             try checkFields(Array(bindings.values), allowed: ["key", "mods", "label", "keyCode"])
@@ -267,9 +327,9 @@ struct MappingError: LocalizedError {
 }
 
 final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
-    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 570),
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 570),
                                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    private let saveButton = NSButton(title: "Save", target: nil, action: nil)
+    private let saveButton = NSButton(title: "Save Config", target: nil, action: nil)
     private let changeStatus = NSTextField(labelWithString: "")
     private var savedMapping: DeviceMapping?
     private var migrationAvailable = false {
@@ -293,15 +353,17 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     let bridge = MappingBridge()
     private let bridgeButton = NSButton(title: "Enable Resolve Bridge…", target: nil, action: nil)
     private var focusObserver: Any?
-    private let eventsTable = NSTableView()
     private let controlsTable = NSTableView()
-    private var recentEvents: [[UInt8]] = []
     private var physicalNames: [String] = []
+    private var counts: [String: Int] = [:]
+    private var highlighted: [String: Date] = [:]
+    private var ignoredAddresses = Set<[UInt8]>()
     private let tabs = NSTabView()
-    private let mode = NSPopUpButton()
-    private let modulus = NSTextField(string: "128")
-    private let maxDelta = NSTextField(string: "8")
-    private let wrapOptions = NSStackView()
+    private var detector: CCDetection?
+    private var detectionAlert: NSAlert?
+    private var detectionDevice: Int32?
+    private var detectionControlID: String?
+    private let detectionStatus = NSTextField(wrappingLabelWithString: "")
     private let mappingsTable = NSTableView()
     private var proposedShortcut: MappingShortcut?
     private let mappingEditor = NSStackView()
@@ -323,20 +385,10 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     init(directory: URL) {
         self.directory = directory
         super.init()
-        window.title = "MIDI Mapper · Controls & Mappings"
+        window.title = "Resolve Control"
         window.delegate = self
         window.isReleasedWhenClosed = false
         shortcutLabel.placeholderString = "Optional mapping label"
-        mode.addItems(withTitles: ["Exact events", "Note touch · hold K",
-                                   "Wrapped jog · increasing", "Wrapped jog · decreasing"])
-        mode.target = self
-        mode.action = #selector(updateMode)
-        for (label, field) in [("Modulus", modulus), ("Max step", maxDelta)] {
-            wrapOptions.addArrangedSubview(NSTextField(labelWithString: label))
-            field.widthAnchor.constraint(equalToConstant: 55).isActive = true
-            wrapOptions.addArrangedSubview(field)
-        }
-        wrapOptions.isHidden = true
         func tab(_ title: String, _ rows: [NSView]) {
             let item = NSTabViewItem(identifier: title)
             item.label = title
@@ -383,26 +435,25 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
             return scroll
         }
-        let eventList = table(eventsTable, columns: [("Live MIDI events", 275), ("Gesture", 160)], height: 120)
-        let controlList = table(controlsTable, columns: [("Physical controls", 300), ("Gestures", 100)], height: 100)
-        eventsTable.allowsMultipleSelection = true
-        tab("Controls", [
-            eventList,
-            NSStackView(views: [mode, button("Create Control", #selector(createControl))]),
-            wrapOptions,
-            controlList,
-            NSStackView(views: [button("Rename…", #selector(renameControl)),
-                                button("Remove…", #selector(removeControl))]),
-        ])
+        let controlList = table(controlsTable, columns: [
+            ("MIDI Message", 112), ("Qty", 45), ("Control Type", 225), ("Name", 185), ("…", 42),
+        ], height: 330)
+        controlsTable.rowHeight = 26
+        controlsTable.allowsColumnReordering = false
+        controlsTable.columnAutoresizingStyle = .noColumnAutoresizing
+        for column in controlsTable.tableColumns {
+            column.minWidth = 34
+            column.resizingMask = []
+        }
+        tab("MIDI Controls", [controlList])
         if let page = tabs.tabViewItem(at: 0).view {
-            for list in [eventList, controlList] {
-                list.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -28).isActive = true
-            }
+            controlList.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -28).isActive = true
         }
         let mappingScroll = table(mappingsTable, columns: [
             ("Hardware Gesture", 240), ("Shortcut", 100), ("Mapping Label", 110), ("Actions", 128),
         ], height: 156)
         mappingsTable.rowHeight = 24
+        mappingsTable.allowsColumnReordering = false
         mappingsTable.columnAutoresizingStyle = .noColumnAutoresizing
         for column in mappingsTable.tableColumns.dropLast() {
             column.minWidth = 58
@@ -424,7 +475,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             button("Apply", #selector(applyMapping)), button("Cancel", #selector(cancelMapping)),
         ]))
         mappingEditor.isHidden = true
-        tab("Mappings", [mappingScroll, mappingEditor])
+        tab("Resolve Mappings", [mappingScroll, mappingEditor])
         if let page = tabs.tabViewItem(at: 1).view {
             mappingScroll.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -28).isActive = true
             mappingEditor.widthAnchor.constraint(equalTo: mappingScroll.widthAnchor).isActive = true
@@ -448,8 +499,9 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         tabs.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -32).isActive = true
         tabs.heightAnchor.constraint(equalToConstant: 395).isActive = true
         window.contentView = content
-        window.contentMinSize = NSSize(width: 480, height: 570)
+        window.contentMinSize = NSSize(width: 555, height: 570)
         sizeMappingColumns()
+        sizeControlColumns()
         focusObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.bridge.focusChanged() }
@@ -536,6 +588,9 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     func connect(_ source: MIDIEndpointRef, force: Bool = false) {
         guard force || source != endpoint || mapping == nil else { return }
         endpoint = source
+        if let alert = detectionAlert, alert.window.sheetParent === window {
+            window.endSheet(alert.window, returnCode: .alertSecondButtonReturn)
+        }
         stopBridge()
         reset()
         capturingShortcut = false
@@ -551,8 +606,9 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             status.stringValue = "Ready to learn MIDI"
             return
         }
-        recentEvents.removeAll()
-        eventsTable.reloadData()
+        counts.removeAll()
+        highlighted.removeAll()
+        ignoredAddresses.removeAll()
         mapping = nil
         savedMapping = nil
         file = nil
@@ -601,7 +657,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         render()
         tabs.selectTabViewItem(at: 1)
         if CommandLine.arguments.contains("--narrow") {
-            window.setContentSize(NSSize(width: 480, height: 570))
+            window.setContentSize(NSSize(width: 555, height: 570))
         }
         status.stringValue = "Synthetic MIDI demo"
         window.center()
@@ -616,6 +672,11 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
 
     private func render() {
+        refreshControls()
+        cancelMapping()
+    }
+
+    private func refreshControls() {
         let selectedName = physicalNames.indices.contains(controlsTable.selectedRow)
             ? physicalNames[controlsTable.selectedRow] : nil
         physicalNames = []
@@ -630,10 +691,20 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             controlsTable.deselectAll(nil)
         }
         mappingsTable.reloadData()
-        cancelMapping()
     }
 
-    func windowDidResize(_ notification: Notification) { sizeMappingColumns() }
+    func windowDidResize(_ notification: Notification) {
+        sizeControlColumns()
+        sizeMappingColumns()
+    }
+
+    private func sizeControlColumns() {
+        let columns = controlsTable.tableColumns
+        guard columns.count == 5 else { return }
+        let available = window.contentLayoutRect.width - 105
+        let widths: [CGFloat] = [100, 44, 205, max(52, available - 391), 42]
+        for (column, width) in zip(columns, widths) { column.width = width }
+    }
 
     private func sizeMappingColumns() {
         let columns = mappingsTable.tableColumns
@@ -705,7 +776,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     func numberOfRows(in tableView: NSTableView) -> Int {
         if tableView === mappingsTable { return mapping?.controls.count ?? 0 }
-        return tableView === eventsTable ? recentEvents.count : physicalNames.count
+        return physicalNames.count
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -739,14 +810,40 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                 }
                 title = gestureTitle(control) + (gate.map { " while holding \($0)" } ?? "")
             }
-        } else if tableView === eventsTable {
-            let event = recentEvents[row]
-            title = column == "Gesture" ? eventKind(event) : hex(event)
-        } else {
-            let name = physicalNames[row]
-            let count = mapping?.controls.filter { $0.physicalName == name }.count ?? 0
-            title = column == "Gestures" ? String(count) : name
-        }
+        } else if let control = physicalControl(at: row) {
+            switch column {
+            case "Qty": title = String(counts[control.controlID, default: 0])
+            case "Control Type":
+                let type = displayedType(control)
+                if type == .controlChange {
+                    let detect = NSButton(title: "Detect", target: self, action: #selector(startDetection(_:)))
+                    detect.controlSize = .small
+                    detect.tag = row
+                    let stack = NSStackView(views: [NSTextField(labelWithString: type.rawValue), detect])
+                    stack.spacing = 4
+                    return stack
+                }
+                title = type.rawValue
+            case "Name":
+                let field = NSTextField(string: control.physicalName)
+                field.isBordered = false
+                field.drawsBackground = false
+                field.placeholderString = "Untitled"
+                field.tag = row
+                field.target = self
+                field.action = #selector(renameFromField(_:))
+                (field.cell as? NSActionCell)?.sendsActionOnEndEditing = true
+                return field
+            case "…":
+                let more = NSButton(title: "…", target: self, action: #selector(controlMenu(_:)))
+                more.controlSize = .small
+                more.tag = row
+                more.setAccessibilityLabel("Actions for \(control.physicalName)")
+                return more
+            default:
+                title = messageLabel(control)
+            }
+        } else { return nil }
         let field = NSTextField(labelWithString: title)
         field.lineBreakMode = .byTruncatingTail
         field.toolTip = title
@@ -776,22 +873,169 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         return "\(control.physicalName) · \(gesture)"
     }
 
-    private func recordEvent(_ event: [UInt8]) {
-        guard !recentEvents.contains(event) else { return }
-        var selection = eventsTable.selectedRowIndexes
-        if recentEvents.count == 128 {
-            guard let oldest = recentEvents.indices.first(where: { !selection.contains($0) }) else { return }
-            recentEvents.remove(at: oldest)
-            selection = IndexSet(selection.map { $0 > oldest ? $0 - 1 : $0 })
-        }
-        recentEvents.append(event)
-        eventsTable.reloadData()
-        eventsTable.selectRowIndexes(selection, byExtendingSelection: false)
+    private func physicalControl(at row: Int) -> MappingControl? {
+        guard physicalNames.indices.contains(row) else { return nil }
+        return mapping?.controls.first { $0.physicalName == physicalNames[row] }
     }
 
-    @objc private func updateMode() {
-        let wrapped = mode.indexOfSelectedItem >= 2
-        wrapOptions.isHidden = !wrapped
+    private func displayedType(_ control: MappingControl) -> MIDIControlType {
+        if let type = control.controlType { return type }
+        switch control.bytes[0] >> 4 {
+        case 8, 9: return .note
+        case 11: return control.wrap == nil ? .controlChange : .absolute
+        default: return .pitchBend
+        }
+    }
+
+    private func messageLabel(_ control: MappingControl) -> String {
+        guard let address = hardwareAddress(control.bytes) else { return hex(control.bytes) }
+        if displayedType(control) == .note {
+            return "\(hex(address)) XX"
+        }
+        return hex(address) + (address.count == 1 ? " XX XX" : " XX")
+    }
+
+    private func newGesture(_ name: String, bytes: [UInt8], control: MappingControl) -> MappingControl {
+        MappingControl(label: name, bytes: bytes, physicalControl: control.physicalName,
+                       hardwareID: control.controlID, gestureID: UUID().uuidString, controlType: control.controlType)
+    }
+
+    private func discover(_ bytes: [UInt8]) {
+        guard let address = hardwareAddress(bytes), !ignoredAddresses.contains(address),
+              file != nil, var next = mapping else { return }
+        let matches = next.controls.filter { hardwareAddress($0.bytes) == address }
+        let control: MappingControl
+        if let existing = matches.first {
+            control = existing
+            if bytes[0] >> 4 == 9, !matches.contains(where: { $0.bytes.first.map { $0 >> 4 } == 9 }) {
+                next.controls.append(newGesture("Press", bytes: bytes, control: existing))
+                if stage(next, stopLive: false) { mappingsTable.reloadData() }
+            }
+        } else {
+            var name = "Untitled"
+            var suffix = 2
+            while physicalNames.contains(name) {
+                name = "Untitled \(suffix)"
+                suffix += 1
+            }
+            let type: MIDIControlType = address[0] >= 0xE0 ? .pitchBend : (address[0] >= 0xB0 ? .controlChange : .note)
+            control = MappingControl(label: name, bytes: bytes, physicalControl: name,
+                                     hardwareID: UUID().uuidString, controlType: type)
+            let label = type == .note ? (bytes[0] >> 4 == 9 ? "Press" : "Release") : eventKind(bytes)
+            next.controls.append(newGesture(label, bytes: bytes, control: control))
+            if bytes[0] >> 4 == 9 {
+                next.controls.append(newGesture("Release", bytes: [bytes[0] - 16, bytes[1], 0], control: control))
+            }
+            guard stage(next, stopLive: false) else { return }
+            physicalNames.append(name)
+            controlsTable.insertRows(at: IndexSet(integer: physicalNames.count - 1), withAnimation: [])
+            mappingsTable.reloadData()
+        }
+        noteActivity(control.controlID)
+    }
+
+    private func noteActivity(_ id: String) {
+        counts[id, default: 0] += 1
+        let timestamp = Date()
+        let needsTimer = highlighted[id] == nil
+        highlighted[id] = timestamp
+        refreshActivity(id)
+        if needsTimer { expireHighlight(id) }
+    }
+
+    private func expireHighlight(_ id: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.23) { [weak self] in
+            guard let self, let timestamp = self.highlighted[id] else { return }
+            if Date().timeIntervalSince(timestamp) >= 0.2 {
+                self.highlighted[id] = nil
+                self.refreshActivity(id)
+            } else {
+                self.expireHighlight(id)
+            }
+        }
+    }
+
+    private func refreshActivity(_ id: String) {
+        guard let name = mapping?.controls.first(where: { $0.controlID == id })?.physicalName,
+              let row = physicalNames.firstIndex(of: name) else { return }
+        if let field = controlsTable.view(atColumn: 1, row: row, makeIfNecessary: false) as? NSTextField {
+            field.stringValue = String(counts[id, default: 0])
+        }
+        controlsTable.rowView(atRow: row, makeIfNecessary: false)?.backgroundColor = rowColor(id)
+    }
+
+    private func rowColor(_ id: String) -> NSColor {
+        highlighted[id] == nil ? .clear : NSColor.controlAccentColor.withAlphaComponent(0.20)
+    }
+
+    func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+        if tableView === controlsTable, let control = physicalControl(at: row) {
+            rowView.backgroundColor = rowColor(control.controlID)
+        }
+    }
+
+    @objc private func startDetection(_ sender: NSButton) {
+        guard mayOpenMapping(), let control = physicalControl(at: sender.tag), displayedType(control) == .controlChange,
+              let address = hardwareAddress(control.bytes), let mapping else { return }
+        stopBridge()
+        detector = CCDetection(address: address)
+        detectionDevice = mapping.uid
+        detectionControlID = control.controlID
+        let alert = NSAlert()
+        alert.messageText = "Detect Control Type"
+        alert.informativeText = "MIDI: \(messageLabel(control)) · \(control.physicalName)\n\nMove or turn the control in both directions. Sweep a fader or bounded knob through its full range. Turn an endless encoder several steps each way."
+        detectionStatus.frame = NSRect(x: 0, y: 0, width: 310, height: 65)
+        alert.accessoryView = detectionStatus
+        alert.addButton(withTitle: "Apply").isEnabled = false
+        alert.addButton(withTitle: "Cancel")
+        let retry = alert.addButton(withTitle: "Retry")
+        retry.target = self
+        retry.action = #selector(retryDetection)
+        detectionAlert = alert
+        updateDetectionStatus()
+        alert.beginSheetModal(for: window) { [weak self] response in
+            self?.finishDetection(apply: response == .alertFirstButtonReturn)
+        }
+    }
+
+    @objc private func retryDetection() {
+        if let detector { self.detector = CCDetection(address: detector.address) }
+        updateDetectionStatus()
+    }
+
+    private func updateDetectionStatus() {
+        guard let detector else { return }
+        let values = Set(detector.samples).sorted().prefix(12).map(String.init).joined(separator: ", ")
+        let signal = detector.count == 0 ? "Waiting for signal" : "Signal received"
+        let result = detector.result?.rawValue ?? "Inconclusive"
+        detectionStatus.stringValue = "\(signal) · \(detector.count) messages\nValues: \(values.isEmpty ? "—" : values)\nProposed type: \(result)"
+        detectionAlert?.buttons.first?.isEnabled = detector.result != nil
+    }
+
+    private func finishDetection(apply: Bool) {
+        defer {
+            detector = nil
+            detectionDevice = nil
+            detectionControlID = nil
+            detectionAlert = nil
+        }
+        guard apply, let detector, let result = detector.result, let id = detectionControlID,
+              var next = mapping, next.uid == detectionDevice,
+              let sample = next.controls.first(where: { $0.controlID == id }) else { return }
+        for index in next.controls.indices where next.controls[index].controlID == id {
+            next.controls[index].controlType = result
+        }
+        if result == .relative, let values = detector.relativeValues {
+            for value in values {
+                let bytes = detector.address + [value]
+                if !next.controls.contains(where: { $0.controlID == id && $0.bytes == bytes }) {
+                    var gesture = newGesture("Turn", bytes: bytes, control: sample)
+                    gesture.controlType = result
+                    next.controls.append(gesture)
+                }
+            }
+        }
+        if stage(next) { refreshControls() }
     }
 
     @objc private func captureShortcut() {
@@ -800,104 +1044,53 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         shortcutDisplay.stringValue = "Press a keyboard shortcut…"
     }
 
-    private func askForName(_ title: String, initial: String, action: String) -> String? {
+    @objc private func renameFromField(_ sender: NSTextField) {
+        guard let control = physicalControl(at: sender.tag) else { return }
+        let name = sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !physicalNames.contains(name) || name == control.physicalName else {
+            sender.stringValue = control.physicalName
+            status.stringValue = "Enter a unique control name."
+            return
+        }
+        stageRename(control.physicalName, to: name)
+    }
+
+    @objc private func controlMenu(_ sender: NSButton) {
+        guard let control = physicalControl(at: sender.tag) else { return }
+        let menu = NSMenu()
+        if displayedType(control) == .note {
+            let item = NSMenuItem(title: "Use Touch Hold…", action: #selector(configureTouchHold(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = control.controlID
+            menu.addItem(item)
+        }
+        let remove = NSMenuItem(title: "Remove Control…", action: #selector(removeControl(_:)), keyEquivalent: "")
+        remove.target = self
+        remove.representedObject = control.controlID
+        menu.addItem(remove)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
+    }
+
+    @objc private func configureTouchHold(_ sender: NSMenuItem) {
+        guard mayOpenMapping(), let id = sender.representedObject as? String, let mapping else { return }
+        let gestures = mapping.controls.filter { $0.controlID == id }
+        guard let press = gestures.first(where: { $0.bytes[0] >> 4 == 9 }),
+              press.release == nil, !gestures.contains(where: { $0.bytes[0] >> 4 == 8 && $0.shortcut != nil }) else {
+            status.stringValue = "Touch hold needs a learned press and an unassigned release."
+            return
+        }
         let alert = NSAlert()
-        alert.messageText = title
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.stringValue = initial
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        alert.addButton(withTitle: action)
+        alert.messageText = "Use \(press.physicalName) as a touch hold?"
+        alert.informativeText = "The key stays down until the note is released. The press shortcut is kept, or K is assigned if there is none."
+        alert.addButton(withTitle: "Use Touch Hold")
         alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else {
-            status.stringValue = "Enter a control name."
-            return nil
-        }
-        return name
-    }
-
-    @objc private func createControl() {
-        guard mayOpenMapping() else { return }
-        guard mapping != nil, !eventsTable.selectedRowIndexes.isEmpty else {
-            status.stringValue = "Select one or more MIDI events first."
-            return
-        }
-        let packets = eventsTable.selectedRowIndexes.map { recentEvents[$0] }
-        var number = physicalNames.count + 1
-        while physicalNames.contains("Control \(number)") { number += 1 }
-        guard let name = askForName("Create physical control", initial: "Control \(number)", action: "Create") else { return }
-        stageControl(name: name, packets: packets)
-    }
-
-    private func stageControl(name: String, packets: [[UInt8]]) {
-        guard var next = mapping else { return }
-        guard !physicalNames.contains(name) else {
-            status.stringValue = "A control already has that name."
-            return
-        }
-        let canonical = packets.compactMap(DeviceMapping.canonical)
-        guard canonical.count == packets.count, Set(canonical).count == packets.count else {
-            status.stringValue = "Select supported events with distinct MIDI gestures."
-            return
-        }
-        var gestures: [MappingControl] = []
-        switch mode.indexOfSelectedItem {
-        case 1:
-            guard canonical.count == 2, let down = canonical.first(where: { $0[0] >> 4 == 9 }),
-                  let up = canonical.first(where: { $0 == [down[0] - 16, down[1], 0] }) else {
-                status.stringValue = "Select matching note press and release for touch."
-                return
-            }
-            gestures = [MappingControl(label: name, bytes: down, release: up,
-                                       shortcut: MappingShortcut(key: "k", mods: []))]
-        case 2, 3:
-            guard let event = canonical.first, canonical.count == 1,
-                  let range = Int(modulus.stringValue), let limit = Int(maxDelta.stringValue) else {
-                status.stringValue = "Select one jog event and enter integer wrap settings."
-                return
-            }
-            gestures = [MappingControl(label: name, bytes: Array(event.prefix(event[0] >> 4 == 14 ? 1 : 2)),
-                                       wrap: WrappedJog(direction: mode.indexOfSelectedItem == 2 ? 1 : -1,
-                                                        modulus: range, maxDelta: limit))]
-        default:
-            gestures = packets.map { MappingControl(label: name, bytes: $0) }
-        }
-        var labels = Set(next.controls.map(\.label))
-        let hardwareID = UUID().uuidString
-        for index in gestures.indices {
-            let base = gestures.count == 1 ? name : "\(name) · \(hex(gestures[index].bytes))"
-            var label = base
-            var suffix = 2
-            while !labels.insert(label).inserted {
-                label = "\(base) (\(suffix))"
-                suffix += 1
-            }
-            gestures[index].label = label
-            gestures[index].physicalControl = name
-            gestures[index].hardwareID = hardwareID
-            gestures[index].gestureID = UUID().uuidString
-        }
-        next.controls.append(contentsOf: gestures)
-        if stage(next) {
-            render()
-            if let row = physicalNames.firstIndex(of: name) {
-                controlsTable.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            }
-        }
-    }
-
-    private var selectedPhysicalName: String? {
-        let row = controlsTable.selectedRow
-        return physicalNames.indices.contains(row) ? physicalNames[row] : nil
-    }
-
-    @objc private func renameControl() {
-        guard mayOpenMapping() else { return }
-        guard let oldName = selectedPhysicalName,
-              let name = askForName("Rename physical control", initial: oldName, action: "Rename") else { return }
-        stageRename(oldName, to: name)
+        guard alert.runModal() == .alertFirstButtonReturn, var next = self.mapping,
+              next.uid == mapping.uid,
+              let index = next.controls.firstIndex(where: { $0.id == press.id }) else { return }
+        next.controls[index].release = [press.bytes[0] - 16, press.bytes[1], 0]
+        next.controls[index].shortcut = press.shortcut ?? MappingShortcut(key: "k", mods: [])
+        next.controls.removeAll { $0.controlID == id && $0.bytes[0] >> 4 == 8 }
+        if stage(next) { refreshControls() }
     }
 
     private func stageRename(_ oldName: String, to name: String) {
@@ -910,21 +1103,22 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             next.controls[index].hardwareID = next.controls[index].controlID
             next.controls[index].physicalControl = name
         }
-        if stage(next) { render() }
+        if stage(next) { refreshControls() }
     }
 
-    @objc private func removeControl() {
-        guard mayOpenMapping() else { return }
-        guard let name = selectedPhysicalName, let mapping else { return }
-        let gestures = mapping.controls.filter { $0.physicalName == name }
-        if gestures.contains(where: { $0.shortcut != nil }) {
-            let alert = NSAlert()
-            alert.messageText = "Remove \(name) and its shortcuts?"
-            alert.informativeText = "Save to apply this removal to the device."
-            alert.addButton(withTitle: "Remove Control").hasDestructiveAction = true
-            alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-        }
+    @objc private func removeControl(_ sender: NSMenuItem) {
+        guard mayOpenMapping(), let id = sender.representedObject as? String, let mapping,
+              let name = mapping.controls.first(where: { $0.controlID == id })?.physicalName else { return }
+        let shortcuts = mapping.controls.filter { $0.controlID == id }.compactMap { $0.shortcut }
+        let alert = NSAlert()
+        alert.messageText = "Remove \(name)?"
+        let detail = shortcuts.prefix(4).map { $0.label ?? $0.display }.joined(separator: ", ")
+        alert.informativeText = shortcuts.isEmpty
+            ? "This removes the MIDI control. You cannot undo the removal after saving."
+            : "This removes the MIDI control and all \(shortcuts.count) associated Resolve shortcut assignments (\(detail)\(shortcuts.count > 4 ? ", …" : "")). You cannot undo this after saving."
+        alert.addButton(withTitle: "Remove Control").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
         stageRemoval(named: name)
     }
 
@@ -936,7 +1130,11 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             status.stringValue = "Another control uses this touch condition. Remove that control first."
             return
         }
-        if stage(next) { render() }
+        let removedAddresses = mapping?.controls.filter { $0.physicalName == name }.compactMap { hardwareAddress($0.bytes) } ?? []
+        if stage(next) {
+            ignoredAddresses.formUnion(removedAddresses)
+            refreshControls()
+        }
     }
 
     @objc private func clearShortcut(_ sender: NSButton) {
@@ -950,13 +1148,15 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         if stage(next) { mappingsTable.reloadData() }
     }
 
-    private func stage(_ next: DeviceMapping) -> Bool {
+    private func stage(_ next: DeviceMapping, stopLive: Bool = true) -> Bool {
         guard file != nil else { return false }
         do {
             try next.validate()
-            stopBridge()
+            if stopLive {
+                stopBridge()
+                reset()
+            }
             mapping = next
-            reset()
             dirty = true
             return true
         } catch {
@@ -966,6 +1166,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
 
     @objc private func saveDeviceMapping() {
+        window.makeFirstResponder(nil)
         guard !hasPendingMappingEdit else {
             status.stringValue = "Apply or cancel the open mapping editor before saving."
             return
@@ -989,6 +1190,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
 
     func confirmLeaving() -> Bool {
+        window.makeFirstResponder(nil)
         if hasPendingMappingEdit {
             let alert = NSAlert()
             alert.messageText = "Apply the open mapping edit?"
@@ -1015,6 +1217,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             return saveChanges()
         case .alertThirdButtonReturn:
             mapping = savedMapping
+            ignoredAddresses.removeAll()
             dirty = false
             render()
             status.stringValue = "Changes discarded"
@@ -1138,7 +1341,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         status.stringValue = "Synthetic MIDI"
         devices.addItem(withTitle: "Synthetic MIDI")
         for event: [UInt8] in [[144, 1, 127], [128, 1, 0], [176, 3, 1], [176, 3, 127]] {
-            recordEvent(event)
+            receive(event)
         }
         for (index, title) in ["Controls", "Mappings"].enumerated() {
             tabs.selectTabViewItem(at: index)
@@ -1161,50 +1364,77 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     func verifyPhysicalControls(_ initial: DeviceMapping) throws {
         let url = directory.appendingPathComponent("device-\(initial.uid).v2.json")
         try initial.write(to: url)
-        file = url
-        savedMapping = initial
-        mapping = initial
-        render()
-        let press: [UInt8] = [144, 30, 127]
-        let release: [UInt8] = [128, 30, 0]
-        let clockwise: [UInt8] = [176, 31, 1]
-        let counterclockwise: [UInt8] = [176, 31, 127]
-        for event in [press, release, clockwise, counterclockwise, press] { receive(event) }
-        precondition(recentEvents == [press, release, clockwise, counterclockwise])
-        eventsTable.selectRowIndexes(IndexSet([0, 1]), byExtendingSelection: false)
-        receive([176, 31, 2])
-        precondition(eventsTable.selectedRowIndexes == IndexSet([0, 1]))
-        stageControl(name: "New button", packets: eventsTable.selectedRowIndexes.map { recentEvents[$0] })
-        stageControl(name: "New jog", packets: [clockwise, counterclockwise])
-        precondition(mapping?.controls.filter { $0.physicalName == "New button" }.map(\.bytes) == [press, release])
-        let touchName = initial.controls[1].physicalName
-        let touchControlID = mapping?.controls[1].controlID
-        let touchGestureID = mapping?.controls[1].id
-        stageRename(touchName, to: "Renamed touch")
-        stageRemoval(named: "Renamed touch")
-        precondition(mapping?.controls[1].physicalName == "Renamed touch")
-        precondition(mapping?.controls[1].shortcut == initial.controls[1].shortcut)
-        precondition(mapping?.controls[2].whileHeld == initial.controls[2].whileHeld)
-        stageRemoval(named: "New button")
-        let jogGestures = mapping?.controls.filter { $0.physicalName == "New jog" } ?? []
-        precondition(jogGestures.map(\.bytes) == [clockwise, counterclockwise])
-        precondition(jogGestures.allSatisfy { $0.whileHeld == nil })
-        let beforeSave = try DeviceMapping.read(Data(contentsOf: url), version: 2)
-        precondition(beforeSave.controls.count == initial.controls.count)
-        let saved = saveChanges()
-        precondition(saved)
         load(device: initial.device, uid: initial.uid)
-        precondition(mapping?.controls.count == initial.controls.count + 2)
-        precondition(mapping?.controls[1].physicalName == "Renamed touch")
-        precondition(mapping?.controls[1].controlID == touchControlID)
-        precondition(mapping?.controls[1].id == touchGestureID)
+        render()
+        let initialCount = physicalNames.count
+        let press: [UInt8] = [145, 30, 91]
+        let release: [UInt8] = [129, 30, 44]
+        let zeroRelease: [UInt8] = [145, 30, 0]
+        for event in [press, release, zeroRelease, press] { receive(event) }
+        precondition(physicalNames.count == initialCount + 1)
+        let button = mapping!.controls.last!
+        precondition(counts[button.controlID] == 4)
+        precondition(mapping?.controls.filter { $0.controlID == button.controlID }.count == 2)
+        receive([176, 31, 1])
+        let cc = mapping!.controls.last!
+        precondition(physicalNames.count == initialCount + 2 && displayedType(cc) == .controlChange)
+        detector = CCDetection(address: [176, 31])
+        detectionDevice = initial.uid
+        detectionControlID = cc.controlID
+        for _ in 0..<4 {
+            receive([176, 32, 127])
+            receive([176, 31, 1])
+        }
+        precondition(detector?.count == 4 && detector?.result == nil)
+        finishDetection(apply: true)
+        precondition(mapping?.controls.last?.controlType == .controlChange)
+        func sampleRelative() {
+            detector = CCDetection(address: [176, 31])
+            detectionDevice = initial.uid
+            detectionControlID = cc.controlID
+            for value: UInt8 in [1, 1, 1, 1, 127, 127, 127, 127] { receive([176, 31, value]) }
+        }
+        sampleRelative()
+        precondition(detector?.result == .relative)
+        finishDetection(apply: false)
+        precondition(mapping?.controls.last?.controlType == .controlChange)
+        sampleRelative()
+        finishDetection(apply: true)
+        precondition(mapping?.controls.filter { $0.controlID == cc.controlID }.map(\.controlType) == [.relative, .relative])
+        var absolute = CCDetection(address: [176, 31])
+        for value: UInt8 in [0, 10, 25, 45, 70, 90, 112, 127, 110, 75, 38, 0] {
+            absolute.receive([176, 31, value])
+        }
+        precondition(absolute.result == .absolute)
+        let touch = initial.controls[1]
+        stageRename(touch.physicalName, to: "Renamed touch")
+        stageRemoval(named: "Renamed touch")
+        precondition(mapping?.controls[1].controlID == touch.controlID)
+        precondition(mapping?.controls[1].shortcut == touch.shortcut)
+        precondition(mapping?.controls[2].whileHeld == initial.controls[2].whileHeld)
+        clearShortcut(at: 0)
+        precondition(mapping?.controls[0].id == initial.controls[0].id && mapping?.controls[0].shortcut == nil)
+        stageRemoval(named: initial.controls[3].physicalName)
+        precondition(!mapping!.controls.contains { $0.id == initial.controls[3].id })
+        let saved = saveChanges()
+        precondition(saved && !bridge.enabled)
+        load(device: initial.device, uid: initial.uid)
+        precondition(mapping?.controls.last?.controlType == .relative)
+        precondition(mapping?.controls[1].controlID == touch.controlID && mapping?.controls[1].id == touch.id)
     }
 
     func receive(_ packet: [UInt8]) {
-        if tabs.selectedTabViewItem == tabs.tabViewItem(at: 0) {
-            recordEvent(packet)
+        guard let bytes = DeviceMapping.canonical(packet) else { return }
+        if let detector {
+            if detectionDevice == mapping?.uid, hardwareAddress(packet) == detector.address {
+                self.detector?.receive(packet)
+                if let id = detectionControlID { noteActivity(id) }
+                updateDetectionStatus()
+            }
+            return
         }
-        guard let mapping, let bytes = DeviceMapping.canonical(packet) else { return }
+        if window.isVisible || endpoint == 0 { discover(bytes) }
+        guard let mapping else { return }
         bridge.receive(bytes, mapping: mapping)
         guard window.isKeyWindow else { return }
         previewBridge.arm()

@@ -112,15 +112,15 @@ Use the CLI for updates. This build has no updater menu.
 1. Install Xcode Command Line Tools if `swiftc` is unavailable.
 2. Connect your MIDI controller. For the Traktor S2 Mk3, hold **left FLX** while connecting USB and look for the green pad flash. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
 3. Open the installed **MIDI Mapper.app**. For development, run `./"MIDI Mapper.command"` in the checkout.
-4. Choose your input under **Choose MIDI Device**. Operate the controller and select its events in **Live MIDI events**. Use Command-click to select multiple rows. Click **Create Control** and enter a name.
-5. In **Mappings**, click **Assign** on an unassigned gesture or **Edit** beside its existing shortcut. Click **Capture Shortcut**, press the shortcut, then click **Apply**. Operate the controller again with Mapper focused to check the preview. Click **Save** to write all changes for that device.
+4. Choose your input under **Choose MIDI Device**. Operate the controller. **MIDI Controls** adds a row and counts messages for each control. Click its name to edit it.
+5. In **Resolve Mappings**, click **Assign** on an unassigned gesture or **Edit** beside its existing shortcut. Click **Capture Shortcut**, press the shortcut, then click **Apply**. Click **Save Config** to save changes for the selected device.
 6. On a copied Resolve timeline, close any active Hammerspoon MIDI bridge. In Mapper, click **Enable Resolve Bridge…** and confirm. If macOS asks for Accessibility access, grant it to **MIDI Mapper** and enable the bridge again.
 7. Bring Resolve to the foreground and press the pad. Click **Stop Resolve Bridge** or quit Mapper to end the session.
 
-**Clear** returns the gesture to **Unassigned** and keeps it in the table.
-Use **Remove…** in **Controls** to remove a physical control. Touch controls retain their required
-hold shortcut. You can edit it in **Mappings**. Mapper marks edits as **Unsaved changes**
-and asks whether to save them when you close the window or switch devices.
+**Clear** returns a gesture to **Unassigned**. To remove the physical control
+and its shortcuts, choose **Remove Control…** from the row's **…** menu in
+**MIDI Controls**. The app asks for confirmation before staging the removal.
+Mapper asks about unsaved edits when you close the window or switch devices.
 If the device disconnects, you can still save its edits. Save before enabling
 the Resolve bridge.
 
@@ -158,18 +158,23 @@ The S2 Mk3 setup supplied real MIDI events for the demonstrated workflow. On mac
 
 A clean Mac still needs an end-to-end pass through first launch, permissions, real MIDI capture and shortcut delivery on a copied timeline. Other controllers, macOS versions and physical KVM reconnect behavior are unverified here.
 
-## Jog and touch controls
+## Detect control type and set up touch hold
 
-For a relative jog, select both direction events and create one physical
-control. Assign each gesture separately in **Mappings**. For an absolute jog,
-select one event and create each direction with **Wrapped jog · increasing**
-or **Wrapped jog · decreasing**. Use the same modulus and maximum step for both.
+A new Control Change row starts with an unknown type. Click **Detect** and move
+only that control in both directions. Sweep faders and bounded knobs through
+their full range. Turn endless encoders several steps each way. Apply a proposed
+type or retry if the sample is inconclusive.
 
-To assign a key that stays down while you touch the jog, select the matching
-note press and release and choose **Note touch · hold K**. Assign rotation
-directions separately in **Mappings**. The editor creates individual actions.
-Existing mappings that require a held touch still work. Touch-up, focus loss, disconnect and Stop
-release K. Returning to Resolve after focus loss requires a fresh touch-down.
+For a detected relative encoder, Mapper lists observed values from both
+directions in **Resolve Mappings**. Assign each gesture separately. The
+absolute classification leaves existing assignments and MIDI matching intact.
+Previously saved wrapped jogs still use their position and step settings.
+
+For a jog touch input, send a note press, then choose **Use Touch Hold…** from
+its row menu. The existing press shortcut becomes the held key, or defaults to
+K. Touch-up, focus loss, disconnect and Stop release the key. Returning to Resolve
+after focus loss requires a fresh touch-down. Existing mappings that require a
+held touch still work.
 
 After building, run `open -n ".scratch/MIDI Mapper.app" --args --mapping-demo`
 for a synthetic Play press followed by touch, rotation and release. This mode
@@ -196,8 +201,8 @@ to the app or checkout launcher.
 }
 ```
 
-A physical control can own several gestures. Rename changes its label and keeps
-its ID. Each gesture has a stable ID and a MIDI recognizer. A binding maps that
+A physical control can own several gestures and may have a detected MIDI
+`type`. Rename changes its label and keeps its ID. Each gesture has a stable ID and a MIDI recognizer. A binding maps that
 ID to a shortcut with `key`, `mods`, optional `label` and optional macOS
 `keyCode`. A gesture without a binding appears as **Unassigned**.
 
