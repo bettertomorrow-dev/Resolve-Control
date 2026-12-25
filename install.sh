@@ -89,7 +89,7 @@ preflight() {
 
 build() {
   local checkout=$1 destination=$2
-  (cd "$checkout" && ./MIDI\ Mapper.command --self-test)
+  (cd "$checkout" && ./MIDI\ Mapper.command --self-test) || return
   mv "$checkout/.scratch/MIDI Mapper.app" "$destination"
 }
 
@@ -177,14 +177,14 @@ if [[ "$mode" == update.sh ]]; then
   git clone --quiet --no-checkout -- "$source_dir" "$stage/source"
   git -C "$stage/source" fetch --quiet "$source_dir" "$target"
   git -C "$stage/source" checkout --quiet --detach "$target"
-  build "$stage/source" "$stage/new.app"
+  build "$stage/source" "$stage/new.app" || die 'Mapper build or self-test failed.'
   [[ "$(git -C "$source_dir" rev-parse HEAD)" == "$current" &&
      -z "$(git -C "$source_dir" status --porcelain --untracked-files=all)" ]] ||
     die 'Source changed during the build. Rerun the updater.'
   mv "$live_app" "$stage/previous.app"
   backup="$stage/previous.app"
   mv "$stage/new.app" "$live_app"
-  git -C "$source_dir" merge --ff-only --no-overwrite-ignore "$target"
+  git -C "$source_dir" merge --ff-only --no-overwrite-ignore "$target" || die 'Could not update the source checkout.'
   backup=
   print "Updated to $target."
   /usr/bin/open -n "$live_app" ||
@@ -213,7 +213,7 @@ stage=$(mktemp -d "${root:h}/.resolve-control.XXXXXXXX")
 git clone --no-checkout --branch main -- "$repo" "$stage/source"
 git -C "$stage/source" checkout --detach "$ref"
 mkdir -p "$stage/mappings/.app"
-build "$stage/source" "$stage/mappings/.app/MIDI Mapper.app"
+build "$stage/source" "$stage/mappings/.app/MIDI Mapper.app" || die 'Mapper build or self-test failed.'
 ln -s 'mappings/.app/MIDI Mapper.app' "$stage/MIDI Mapper.app"
 cp -- "${0:A}" "$stage/update.sh"
 chmod +x "$stage/update.sh"
