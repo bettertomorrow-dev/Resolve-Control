@@ -747,6 +747,12 @@ if CommandLine.arguments.contains("--self-test") {
     try bridgeMap.validate()
     try MappingEditor(directory: directory).verifyStagedSaving(bridgeMap)
     try MappingEditor(directory: directory).verifyPhysicalControls(bridgeMap)
+    let testedEditor = MappingEditor(directory: directory)
+    try testedEditor.verifyMappingEditor(bridgeMap)
+    if let capturePath = ProcessInfo.processInfo.environment["RESOLVE_CONTROL_TEST_SCREENSHOTS"] {
+        try testedEditor.captureTestTabs(to: URL(fileURLWithPath: capturePath))
+    }
+    print("Mappings: add, edit, cancel, delete, save and reopen OK.")
     print("Controls: distinct MIDI events, stable selection, grouping, rename, removal and reload OK.")
     print("Device Save: staged removal, touch hold, disconnect and failed-write recovery OK.")
     var target: pid_t? = nil

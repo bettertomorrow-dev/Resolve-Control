@@ -143,7 +143,7 @@ struct MappingError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
+final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
     private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 570),
                                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     private let saveButton = NSButton(title: "Save", target: nil, action: nil)
@@ -173,11 +173,14 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
     private let maxDelta = NSTextField(string: "8")
     private let wrapOptions = NSStackView()
     private let touch = NSPopUpButton()
-    private let mappingRows = NSStackView()
+    private let mappingsTable = NSTableView()
+    private let availableGestures = NSPopUpButton()
+    private let addMappingButton = NSButton(title: "Add Mapping", target: nil, action: nil)
+    private var assignedIndices: [Int] = []
+    private var proposedShortcut: MappingShortcut?
     private let mappingEditor = NSStackView()
     private let editingTitle = NSTextField(wrappingLabelWithString: "")
     private var selectedControl: Int?
-    private var mappingRowViews: [(row: NSStackView, label: NSTextField, actions: NSStackView)] = []
     private let shortcutLabel = NSTextField(string: "")
     private let shortcutDisplay = NSTextField(labelWithString: "No shortcut captured")
     private var capturingShortcut = false
@@ -229,22 +232,30 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
         func button(_ title: String, _ action: Selector) -> NSButton {
             NSButton(title: title, target: self, action: action)
         }
-        func table(_ table: NSTableView, title: String, height: CGFloat) -> NSScrollView {
-            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(title))
-            column.title = title
-            table.addTableColumn(column)
+        func table(_ table: NSTableView, columns: [(String, CGFloat)], height: CGFloat) -> NSScrollView {
+            for (title, width) in columns {
+                let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(title))
+                column.title = title
+                column.width = width
+                column.minWidth = title == "Actions" ? width : 70
+                if title == "Actions" {
+                    column.maxWidth = width
+                    column.resizingMask = []
+                }
+                table.addTableColumn(column)
+            }
             table.dataSource = self
             table.delegate = self
             table.usesAlternatingRowBackgroundColors = true
-            table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+            table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
             let scroll = NSScrollView()
             scroll.hasVerticalScroller = true
             scroll.documentView = table
             scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
             return scroll
         }
-        let eventList = table(eventsTable, title: "Live MIDI events", height: 110)
-        let controlList = table(controlsTable, title: "Physical controls", height: 100)
+        let eventList = table(eventsTable, columns: [("Live MIDI events", 275), ("Gesture", 160)], height: 110)
+        let controlList = table(controlsTable, columns: [("Physical controls", 300), ("Gestures", 100)], height: 100)
         eventsTable.allowsMultipleSelection = true
         tab("Controls", [
             eventList,
@@ -260,43 +271,34 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
                 list.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -28).isActive = true
             }
         }
-        let mappingScroll = NSScrollView()
-        mappingScroll.hasVerticalScroller = true
-        mappingScroll.drawsBackground = false
-        mappingScroll.autohidesScrollers = true
-        let mappingDocument = NSView()
-        mappingScroll.documentView = mappingDocument
-        mappingDocument.translatesAutoresizingMaskIntoConstraints = false
-        mappingRows.translatesAutoresizingMaskIntoConstraints = false
-        mappingRows.orientation = .vertical
-        mappingRows.alignment = .leading
-        mappingRows.spacing = 4
-        mappingDocument.addSubview(mappingRows)
-        NSLayoutConstraint.activate([
-            mappingDocument.widthAnchor.constraint(equalTo: mappingScroll.contentView.widthAnchor),
-            mappingRows.topAnchor.constraint(equalTo: mappingDocument.topAnchor),
-            mappingRows.leadingAnchor.constraint(equalTo: mappingDocument.leadingAnchor),
-            mappingRows.trailingAnchor.constraint(equalTo: mappingDocument.trailingAnchor, constant: -12),
-            mappingRows.bottomAnchor.constraint(equalTo: mappingDocument.bottomAnchor),
-            mappingScroll.heightAnchor.constraint(equalToConstant: 104),
-        ])
+        let mappingScroll = table(mappingsTable, columns: [
+            ("Control / Gesture", 240), ("Shortcut", 100), ("Mapping Label", 110), ("Actions", 128),
+        ], height: 140)
+        mappingsTable.rowHeight = 24
+        availableGestures.widthAnchor.constraint(equalToConstant: 230).isActive = true
+        addMappingButton.target = self
+        addMappingButton.action = #selector(addMapping)
+        let addRow = NSStackView(views: [availableGestures, addMappingButton])
         mappingEditor.orientation = .vertical
         mappingEditor.alignment = .leading
-        mappingEditor.spacing = 4
+        mappingEditor.spacing = 6
+        editingTitle.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
         mappingEditor.addArrangedSubview(editingTitle)
         mappingEditor.addArrangedSubview(NSStackView(views: [
             button("Capture Shortcut", #selector(captureShortcut)), shortcutDisplay,
         ]))
-        mappingEditor.addArrangedSubview(shortcutLabel)
-        shortcutLabel.delegate = self
+        shortcutLabel.widthAnchor.constraint(equalToConstant: 190).isActive = true
+        mappingEditor.addArrangedSubview(NSStackView(views: [
+            NSTextField(labelWithString: "Mapping Label"), shortcutLabel,
+        ]))
+        mappingEditor.addArrangedSubview(NSStackView(views: [
+            button("Apply", #selector(applyMapping)), button("Cancel", #selector(cancelMapping)),
+        ]))
         mappingEditor.isHidden = true
-        tab("Mappings", [mappingScroll, mappingEditor])
+        tab("Mappings", [mappingScroll, addRow, mappingEditor])
         if let page = tabs.tabViewItem(at: 1).view {
             mappingScroll.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -28).isActive = true
             mappingEditor.widthAnchor.constraint(equalTo: mappingScroll.widthAnchor).isActive = true
-        }
-        for field in [shortcutLabel] {
-            field.widthAnchor.constraint(equalToConstant: 190).isActive = true
         }
         devices.target = self
         devices.action = #selector(selectDevice)
@@ -338,8 +340,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
             let shortcut = MappingShortcut(key: key, mods: flags.filter {
                 event.modifierFlags.contains($0.0)
             }.map { $0.1 }, keyCode: event.keyCode)
-            self.stageShortcut(shortcut)
-            self.refreshShortcutFields()
+            self.proposedShortcut = shortcut
+            self.shortcutDisplay.stringValue = shortcut.display
             return nil
         }
     }
@@ -410,7 +412,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
         var uid: Int32 = 0
         let connected = source != 0 &&
             MIDIObjectGetIntegerProperty(source, kMIDIPropertyUniqueID, &uid) == noErr && uid != 0
-        if dirty && !connected {
+        if (dirty || hasPendingMappingEdit) && !connected {
             status.stringValue = "Device unavailable. You can still save your changes."
             return
         }
@@ -487,7 +489,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
-    private func render(select index: Int? = nil) {
+    private func render() {
         touch.removeAllItems()
         touch.addItem(withTitle: "Always")
         for control in mapping?.controls ?? [] where control.release != nil {
@@ -508,98 +510,136 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
             controlsTable.deselectAll(nil)
         }
         renderMappingRows()
-        selectControl(index)
+        cancelMapping()
     }
 
     private func renderMappingRows() {
-        for view in mappingRows.arrangedSubviews { view.removeFromSuperview() }
-        mappingRowViews.removeAll()
-        for (index, control) in (mapping?.controls ?? []).enumerated() {
-            let shortcut = control.shortcut?.display ?? "Unassigned"
-            let action = control.release == nil ? shortcut : "Hold \(shortcut)"
-            let condition = control.whileHeld.map { label in
-                let name = mapping?.controls.first { $0.label == label }?.physicalName ?? label
-                return " while holding \(name)"
-            } ?? ""
-            let label = NSTextField(wrappingLabelWithString: "\(gestureTitle(control))  →  \(action)\(condition)")
-            let edit = NSButton(title: "Edit", target: self, action: #selector(editMapping(_:)))
-            let more = NSButton(title: "…", target: self, action: #selector(showMappingMenu(_:)))
-            edit.tag = index
-            more.tag = index
-            edit.controlSize = .small
-            more.controlSize = .small
-            more.setAccessibilityLabel("Mapping actions for \(control.label)")
-            more.isHidden = control.shortcut == nil || control.release != nil
-            let actions = NSStackView(views: [edit, more])
-            let row = NSStackView(views: [label, actions])
-            row.spacing = 6
-            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            mappingRows.addArrangedSubview(row)
-            mappingRowViews.append((row, label, actions))
+        let controls = mapping?.controls ?? []
+        assignedIndices = controls.indices.filter { controls[$0].shortcut != nil }
+        mappingsTable.reloadData()
+        availableGestures.removeAllItems()
+        let available = controls.indices.filter { controls[$0].shortcut == nil }
+        if available.isEmpty {
+            availableGestures.addItem(withTitle: "No unassigned gestures")
+        } else {
+            for index in available {
+                availableGestures.menu?.addItem(withTitle: gestureTitle(controls[index]), action: nil, keyEquivalent: "")
+                availableGestures.itemArray.last?.tag = index
+            }
+            availableGestures.selectItem(at: 0)
         }
-        if mappingRowViews.isEmpty {
-            mappingRows.addArrangedSubview(NSTextField(labelWithString: "Learn a control to add a mapping."))
-        }
-        layoutMappingRows()
+        availableGestures.isEnabled = !available.isEmpty
+        addMappingButton.isEnabled = !available.isEmpty
     }
 
-    private func layoutMappingRows() {
-        let availableWidth = window.contentLayoutRect.width - 92
-        for (row, label, actions) in mappingRowViews {
-            let font = label.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
-            let textWidth = (label.stringValue as NSString).size(withAttributes: [.font: font]).width
-            let fits = ceil(textWidth) + actions.fittingSize.width + row.spacing + 4 <= availableWidth
-            row.orientation = fits ? .horizontal : .vertical
-            row.alignment = fits ? .centerY : .leading
-            label.preferredMaxLayoutWidth = fits ? 0 : availableWidth
+    private func mayOpenMapping() -> Bool {
+        guard selectedControl == nil else {
+            status.stringValue = "Apply or cancel the open mapping editor first."
+            return false
         }
+        return true
     }
 
-    func windowDidResize(_ notification: Notification) {
-        layoutMappingRows()
+    @objc private func addMapping() {
+        guard mayOpenMapping(), let item = availableGestures.selectedItem,
+              availableGestures.isEnabled else { return }
+        openMapping(at: item.tag)
     }
 
     @objc private func editMapping(_ sender: NSButton) {
-        selectControl(sender.tag)
+        guard mayOpenMapping() else { return }
+        openMapping(at: sender.tag)
     }
 
-    private func selectControl(_ index: Int?) {
-        capturingShortcut = false
+    private func openMapping(at index: Int) {
+        guard let control = mapping?.controls[index] else { return }
         selectedControl = index
-        let control = index.flatMap { mapping?.controls[$0] }
-        mappingEditor.isHidden = control == nil
-        editingTitle.stringValue = control.map(gestureTitle) ?? ""
-        refreshShortcutFields()
+        proposedShortcut = control.shortcut
+        editingTitle.stringValue = "\(control.shortcut == nil ? "Add mapping" : "Edit mapping") · \(gestureTitle(control))"
+        shortcutDisplay.stringValue = proposedShortcut?.display ?? "No shortcut captured"
+        shortcutLabel.stringValue = proposedShortcut?.label ?? ""
+        mappingEditor.isHidden = false
     }
 
-    private func refreshShortcutFields() {
-        let shortcut = selectedControl.flatMap { mapping?.controls[$0].shortcut }
-        shortcutDisplay.stringValue = shortcut?.display ?? "No shortcut captured"
-        shortcutLabel.stringValue = shortcut?.label ?? ""
-        shortcutLabel.isEnabled = shortcut != nil
+    @objc private func cancelMapping() {
+        capturingShortcut = false
+        selectedControl = nil
+        proposedShortcut = nil
+        mappingEditor.isHidden = true
     }
 
-    func controlTextDidChange(_ notification: Notification) {
-        guard let field = notification.object as? NSTextField, field === shortcutLabel,
-              let index = selectedControl, let shortcut = mapping?.controls[index].shortcut else { return }
-        stageShortcut(shortcut)
+    private var editedShortcut: MappingShortcut? {
+        var shortcut = proposedShortcut
+        shortcut?.label = shortcutLabel.stringValue.isEmpty ? nil : shortcutLabel.stringValue
+        return shortcut
+    }
+
+    private var hasPendingMappingEdit: Bool {
+        guard let index = selectedControl else { return false }
+        return editedShortcut != mapping?.controls[index].shortcut || !shortcutLabel.stringValue.isEmpty && proposedShortcut == nil
+    }
+
+    @objc private func applyMapping() { _ = applyMappingEdit() }
+
+    private func applyMappingEdit() -> Bool {
+        guard var next = mapping, let index = selectedControl, let shortcut = editedShortcut else {
+            status.stringValue = "Capture a shortcut before applying."
+            return false
+        }
+        if shortcut != next.controls[index].shortcut {
+            next.controls[index].shortcut = shortcut
+            guard stage(next) else { return false }
+            renderMappingRows()
+        }
+        cancelMapping()
+        return true
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        tableView === eventsTable ? recentEvents.count : physicalNames.count
+        if tableView === mappingsTable { return assignedIndices.count }
+        return tableView === eventsTable ? recentEvents.count : physicalNames.count
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let column = tableColumn?.identifier.rawValue
         let title: String
-        if tableView === eventsTable {
+        if tableView === mappingsTable, let mapping {
+            let index = assignedIndices[row]
+            let control = mapping.controls[index]
+            switch column {
+            case "Actions":
+                let edit = NSButton(title: "Edit", target: self, action: #selector(editMapping(_:)))
+                let delete = NSButton(title: "Delete", target: self, action: #selector(deleteMapping(_:)))
+                edit.tag = index
+                delete.tag = index
+                edit.controlSize = .small
+                delete.controlSize = .small
+                delete.isEnabled = control.release == nil
+                delete.toolTip = control.release == nil ? "Delete the mapping" : "This touch control requires a hold shortcut."
+                let actions = NSStackView(views: [edit, delete])
+                actions.spacing = 4
+                return actions
+            case "Shortcut":
+                let key = control.shortcut?.display ?? ""
+                title = control.release == nil ? key : "Hold \(key)"
+            case "Mapping Label":
+                title = control.shortcut?.label ?? ""
+            default:
+                let gate = control.whileHeld.flatMap { label in
+                    mapping.controls.first { $0.label == label }?.physicalName
+                }
+                title = gestureTitle(control) + (gate.map { " while holding \($0)" } ?? "")
+            }
+        } else if tableView === eventsTable {
             let event = recentEvents[row]
-            title = "\(hex(event))    \(eventKind(event))"
+            title = column == "Gesture" ? eventKind(event) : hex(event)
         } else {
             let name = physicalNames[row]
             let count = mapping?.controls.filter { $0.physicalName == name }.count ?? 0
-            title = count == 1 ? name : "\(name)    ·    \(count) gestures"
+            title = column == "Gestures" ? String(count) : name
         }
         let field = NSTextField(labelWithString: title)
+        field.lineBreakMode = .byTruncatingTail
         field.toolTip = title
         return field
     }
@@ -671,6 +711,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
     }
 
     @objc private func createControl() {
+        guard mayOpenMapping() else { return }
         guard mapping != nil, !eventsTable.selectedRowIndexes.isEmpty else {
             status.stringValue = "Select one or more MIDI events first."
             return
@@ -744,6 +785,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
     }
 
     @objc private func renameControl() {
+        guard mayOpenMapping() else { return }
         guard let oldName = selectedPhysicalName,
               let name = askForName("Rename physical control", initial: oldName, action: "Rename") else { return }
         stageRename(oldName, to: name)
@@ -762,6 +804,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
     }
 
     @objc private func removeControl() {
+        guard mayOpenMapping() else { return }
         guard let name = selectedPhysicalName, let mapping else { return }
         let gestures = mapping.controls.filter { $0.physicalName == name }
         if gestures.contains(where: { $0.shortcut != nil }) {
@@ -786,33 +829,15 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
         if stage(next) { render() }
     }
 
-    private func stageShortcut(_ captured: MappingShortcut) {
-        guard var next = mapping, let index = selectedControl else { return }
-        var shortcut = captured
-        shortcut.label = shortcutLabel.stringValue.isEmpty ? nil : shortcutLabel.stringValue
-        guard next.controls[index].shortcut != shortcut else { return }
-        next.controls[index].shortcut = shortcut
-        if stage(next) { renderMappingRows() }
+    @objc private func deleteMapping(_ sender: NSButton) {
+        guard mayOpenMapping() else { return }
+        deleteMapping(at: sender.tag)
     }
 
-    @objc private func showMappingMenu(_ sender: NSButton) {
-        let menu = NSMenu()
-        let remove = NSMenuItem(title: "Remove Shortcut", action: #selector(removeShortcut(_:)),
-                                keyEquivalent: "")
-        remove.tag = sender.tag
-        remove.target = self
-        menu.addItem(remove)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
-    }
-
-    @objc private func removeShortcut(_ sender: NSMenuItem) {
-        let index = sender.tag
+    private func deleteMapping(at index: Int) {
         guard var next = mapping, next.controls[index].release == nil else { return }
         next.controls[index].shortcut = nil
-        if stage(next) {
-            renderMappingRows()
-            if selectedControl == index { refreshShortcutFields() }
-        }
+        if stage(next) { renderMappingRows() }
     }
 
     private func stage(_ next: DeviceMapping) -> Bool {
@@ -830,7 +855,13 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
         }
     }
 
-    @objc private func saveDeviceMapping() { _ = saveChanges() }
+    @objc private func saveDeviceMapping() {
+        guard !hasPendingMappingEdit else {
+            status.stringValue = "Apply or cancel the open mapping editor before saving."
+            return
+        }
+        _ = saveChanges()
+    }
 
     private func saveChanges() -> Bool {
         guard dirty, let file, let mapping else { return !dirty }
@@ -847,6 +878,21 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
     }
 
     func confirmLeaving() -> Bool {
+        if hasPendingMappingEdit {
+            let alert = NSAlert()
+            alert.messageText = "Apply the open mapping edit?"
+            alert.addButton(withTitle: "Apply")
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Discard Edit").hasDestructiveAction = true
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                guard applyMappingEdit() else { return false }
+            case .alertThirdButtonReturn:
+                cancelMapping()
+            default:
+                return false
+            }
+        }
         guard dirty else { return true }
         let alert = NSAlert()
         alert.messageText = "Save changes to \(mapping?.device ?? "this device")?"
@@ -874,12 +920,9 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
         savedMapping = initial
         mapping = initial
         let baseline = try Data(contentsOf: url)
-        let remove = NSMenuItem()
-        remove.tag = 1
-        removeShortcut(remove)
+        deleteMapping(at: 1)
         precondition(!dirty && mapping?.controls[1].shortcut == initial.controls[1].shortcut)
-        remove.tag = 0
-        removeShortcut(remove)
+        deleteMapping(at: 0)
         precondition(dirty && mapping?.controls[0].shortcut == nil)
         precondition(mapping?.controls[0].label == initial.controls[0].label)
         let beforeSave = try Data(contentsOf: url)
@@ -896,6 +939,66 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTa
         let saved = try JSONDecoder().decode(DeviceMapping.self, from: Data(contentsOf: url))
         precondition(saved.controls[0].shortcut == nil)
         precondition(saved.controls[1].shortcut == initial.controls[1].shortcut)
+    }
+
+    func verifyMappingEditor(_ initial: DeviceMapping) throws {
+        var fixture = initial
+        fixture.controls.append(MappingControl(label: "Unassigned pad", bytes: [144, 45, 127]))
+        let url = directory.appendingPathComponent("device-\(fixture.uid).json")
+        try fixture.write(to: url)
+        load(device: fixture.device, uid: fixture.uid)
+        render()
+        let count = assignedIndices.count
+        addMapping()
+        precondition(selectedControl == fixture.controls.count - 1)
+        proposedShortcut = MappingShortcut(key: "p", mods: [])
+        shortcutLabel.stringValue = "Play alternate"
+        let added = applyMappingEdit()
+        precondition(added && assignedIndices.count == count + 1 && dirty)
+        let index = fixture.controls.count - 1
+        openMapping(at: index)
+        proposedShortcut = MappingShortcut(key: "q", mods: [])
+        cancelMapping()
+        precondition(mapping?.controls[index].shortcut?.key == "p")
+        openMapping(at: index)
+        proposedShortcut = MappingShortcut(key: "q", mods: [])
+        let edited = applyMappingEdit()
+        precondition(edited && mapping?.controls[index].shortcut?.key == "q")
+        let saved = saveChanges()
+        precondition(saved)
+        load(device: fixture.device, uid: fixture.uid)
+        render()
+        precondition(mapping?.controls[index].shortcut?.key == "q")
+        precondition(mapping?.controls[index].shortcut?.label == "Play alternate")
+        deleteMapping(at: index)
+        precondition(assignedIndices.count == count && mapping?.controls[index].shortcut == nil)
+        let deleted = saveChanges()
+        precondition(deleted)
+        load(device: fixture.device, uid: fixture.uid)
+        render()
+        precondition(assignedIndices.count == count && mapping?.controls[index].label == "Unassigned pad")
+    }
+
+    func captureTestTabs(to directory: URL) throws {
+        guard let content = window.contentView else { return }
+        status.stringValue = "Synthetic MIDI"
+        devices.addItem(withTitle: "Synthetic MIDI")
+        for event: [UInt8] in [[144, 1, 127], [128, 1, 0], [176, 3, 1], [176, 3, 127]] {
+            recordEvent(event)
+        }
+        for (index, title) in ["Controls", "Mappings"].enumerated() {
+            tabs.selectTabViewItem(at: index)
+            if index == 1, let mappingIndex = assignedIndices.first { openMapping(at: mappingIndex) }
+            content.layoutSubtreeIfNeeded()
+            guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+                throw MappingError(message: "Could not capture \(title).")
+            }
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+            guard let png = bitmap.representation(using: .png, properties: [:]) else {
+                throw MappingError(message: "Could not encode \(title).")
+            }
+            try png.write(to: directory.appendingPathComponent("\(title).png"))
+        }
     }
 
     func verifyPhysicalControls(_ initial: DeviceMapping) throws {
