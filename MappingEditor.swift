@@ -380,10 +380,10 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private let detectionStatus = NSTextField(wrappingLabelWithString: "")
     private let mappingsTable = NSTableView()
     private var proposedShortcut: MappingShortcut?
-    private let mappingEditor = NSStackView()
-    private let editingTitle = NSTextField(wrappingLabelWithString: "")
+    private var shortcutAlert: NSAlert?
+    private var swallowedKeyCode: UInt16?
     private var selectedControl: Int?
-    private let shortcutDisplay = NSTextField(labelWithString: "No shortcut captured")
+    private let shortcutDisplay = NSTextField(wrappingLabelWithString: "No shortcut captured")
     private var capturingShortcut = false
     private var mapping: DeviceMapping?
     private var file: URL?
@@ -421,9 +421,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             }
             item.view = view
             tabs.addTabViewItem(item)
-        }
-        func button(_ title: String, _ action: Selector) -> NSButton {
-            NSButton(title: title, target: self, action: action)
         }
         func table(_ table: NSTableView, columns: [(String, CGFloat)]) -> NSScrollView {
             for (title, width) in columns {
@@ -474,22 +471,9 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             column.minWidth = 58
             column.resizingMask = []
         }
-        mappingEditor.orientation = .vertical
-        mappingEditor.alignment = .leading
-        mappingEditor.spacing = 6
-        editingTitle.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-        mappingEditor.addArrangedSubview(editingTitle)
-        mappingEditor.addArrangedSubview(NSStackView(views: [
-            button("Capture Shortcut", #selector(captureShortcut)), shortcutDisplay,
-        ]))
-        mappingEditor.addArrangedSubview(NSStackView(views: [
-            button("Apply", #selector(applyMapping)), button("Cancel", #selector(cancelMapping)),
-        ]))
-        mappingEditor.isHidden = true
-        tab("Resolve Mappings", [mappingScroll, mappingEditor], fillsHeight: true)
+        tab("Resolve Mappings", [mappingScroll], fillsHeight: true)
         if let page = tabs.tabViewItem(at: 1).view {
             mappingScroll.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -28).isActive = true
-            mappingEditor.widthAnchor.constraint(equalTo: mappingScroll.widthAnchor).isActive = true
         }
         devices.target = self
         devices.action = #selector(selectDevice)
@@ -517,26 +501,52 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         focusObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.bridge.focusChanged() }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.window, self.capturingShortcut else { return event }
-            self.capturingShortcut = false
-            let special: [UInt16: String] = [36: "return", 48: "tab", 49: "space", 51: "delete",
-                                           53: "escape", 123: "left", 124: "right", 125: "down", 126: "up"]
-            guard let key = special[event.keyCode] ?? event.charactersIgnoringModifiers?.lowercased(),
-                  key.count == 1 && key.utf8.count == 1 || special[event.keyCode] != nil,
-                  key.utf8.allSatisfy({ $0 >= 32 && $0 < 127 }) else {
-                self.status.stringValue = "Shortcut key is unsupported."
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            guard let self else { return event }
+            return self.handleShortcutEvent(event)
+        }
+    }
+
+    private func handleShortcutEvent(_ event: NSEvent) -> NSEvent? {
+        if swallowedKeyCode == event.keyCode {
+            if event.type == .keyUp {
+                swallowedKeyCode = nil
                 return nil
             }
-            let flags: [(NSEvent.ModifierFlags, String)] = [
-                (.command, "cmd"), (.option, "alt"), (.control, "ctrl"), (.shift, "shift"),
-            ]
-            let shortcut = MappingShortcut(key: key, mods: flags.filter {
-                event.modifierFlags.contains($0.0)
-            }.map { $0.1 }, label: self.proposedShortcut?.label, keyCode: event.keyCode)
-            self.proposedShortcut = shortcut
-            self.shortcutDisplay.stringValue = shortcut.display
-            return nil
+            if event.isARepeat { return nil }
+        }
+        guard event.type == .keyDown, capturingShortcut, let sheet = shortcutAlert?.window,
+              event.window === sheet || (event.window == nil && sheet.isKeyWindow) else { return event }
+        swallowedKeyCode = event.keyCode
+        acceptShortcut(characters: event.charactersIgnoringModifiers, code: event.keyCode,
+                       modifiers: event.modifierFlags)
+        return nil
+    }
+
+    private func acceptShortcut(characters: String?, code: UInt16, modifiers: NSEvent.ModifierFlags) {
+        guard capturingShortcut, var next = mapping, let index = selectedControl else { return }
+        let special: [UInt16: String] = [36: "return", 48: "tab", 49: "space", 51: "delete",
+                                       53: "escape", 123: "left", 124: "right", 125: "down", 126: "up"]
+        guard let key = special[code] ?? characters?.lowercased(),
+              special[code] != nil || key.utf8.count == 1,
+              key.utf8.allSatisfy({ $0 >= 32 && $0 < 127 }) else {
+            shortcutDisplay.stringValue = "Unsupported key. Press a shortcut."
+            return
+        }
+        let flags: [(NSEvent.ModifierFlags, String)] = [
+            (.command, "cmd"), (.option, "alt"), (.control, "ctrl"), (.shift, "shift"),
+        ]
+        let shortcut = MappingShortcut(key: key, mods: flags.filter { modifiers.contains($0.0) }.map { $0.1 },
+                                       label: next.controls[index].shortcut?.label, keyCode: code)
+        next.controls[index].shortcut = shortcut
+        capturingShortcut = false
+        do {
+            try next.validate()
+            proposedShortcut = shortcut
+            shortcutDisplay.stringValue = shortcut.display
+            shortcutAlert?.buttons.first?.isEnabled = true
+        } catch {
+            shortcutDisplay.stringValue = "\(shortcut.display)\n\(error.localizedDescription) Choose Capture Again."
         }
     }
 
@@ -605,11 +615,10 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         }
         stopBridge()
         reset()
-        capturingShortcut = false
         var uid: Int32 = 0
         let connected = source != 0 &&
             MIDIObjectGetIntegerProperty(source, kMIDIPropertyUniqueID, &uid) == noErr && uid != 0
-        if (dirty || hasPendingMappingEdit) && !connected {
+        if (dirty || selectedControl != nil) && !connected {
             status.stringValue = "Device unavailable. You can still save your changes."
             return
         }
@@ -737,7 +746,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     private func mayOpenMapping() -> Bool {
         guard selectedControl == nil else {
-            status.stringValue = "Apply or cancel the open mapping editor first."
+            status.stringValue = "Apply or cancel the shortcut editor first."
             return false
         }
         return true
@@ -751,22 +760,34 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private func openMapping(at index: Int) {
         guard let control = mapping?.controls[index] else { return }
         selectedControl = index
-        proposedShortcut = control.shortcut
-        editingTitle.stringValue = "\(control.shortcut == nil ? "Assign shortcut" : "Edit mapping") · \(gestureTitle(control))"
-        shortcutDisplay.stringValue = proposedShortcut?.display ?? "No shortcut captured"
-        mappingEditor.isHidden = false
+        if window.isVisible {
+            let alert = NSAlert()
+            alert.messageText = control.shortcut == nil ? "Assign Shortcut" : "Edit Shortcut"
+            alert.informativeText = gestureTitle(control)
+            shortcutDisplay.frame = NSRect(x: 0, y: 0, width: 270, height: 45)
+            alert.accessoryView = shortcutDisplay
+            alert.addButton(withTitle: "Apply")
+            alert.addButton(withTitle: "Cancel")
+            let retry = alert.addButton(withTitle: "Capture Again")
+            retry.target = self
+            retry.action = #selector(captureShortcut)
+            shortcutAlert = alert
+            captureShortcut()
+            alert.beginSheetModal(for: window) { [weak self] response in
+                guard let self else { return }
+                if response == .alertFirstButtonReturn { _ = self.applyMappingEdit() }
+                self.cancelMapping()
+            }
+        } else {
+            captureShortcut()
+        }
     }
 
-    @objc private func cancelMapping() {
+    private func cancelMapping() {
         capturingShortcut = false
         selectedControl = nil
         proposedShortcut = nil
-        mappingEditor.isHidden = true
-    }
-
-    private var hasPendingMappingEdit: Bool {
-        guard let index = selectedControl else { return false }
-        return proposedShortcut != mapping?.controls[index].shortcut
+        shortcutAlert = nil
     }
 
     @objc private func editMappingLabel(_ sender: NSTextField) {
@@ -808,8 +829,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         guard let menu = mappingMenu(at: sender.tag) else { return }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
     }
-
-    @objc private func applyMapping() { _ = applyMappingEdit() }
 
     private func applyMappingEdit() -> Bool {
         guard var next = mapping, let index = selectedControl, let shortcut = proposedShortcut else {
@@ -1090,7 +1109,9 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     @objc private func captureShortcut() {
         guard selectedControl != nil else { return }
         capturingShortcut = true
-        shortcutDisplay.stringValue = "Press a keyboard shortcut…"
+        proposedShortcut = nil
+        shortcutDisplay.stringValue = "No shortcut captured\nPress a shortcut."
+        shortcutAlert?.buttons.first?.isEnabled = false
     }
 
     @objc private func renameFromField(_ sender: NSTextField) {
@@ -1216,8 +1237,8 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     @objc private func saveDeviceMapping() {
         window.makeFirstResponder(nil)
-        guard !hasPendingMappingEdit else {
-            status.stringValue = "Apply or cancel the open mapping editor before saving."
+        guard selectedControl == nil else {
+            status.stringValue = "Apply or cancel the shortcut editor before saving."
             return
         }
         _ = saveChanges()
@@ -1240,21 +1261,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     func confirmLeaving() -> Bool {
         window.makeFirstResponder(nil)
-        if hasPendingMappingEdit {
-            let alert = NSAlert()
-            alert.messageText = "Apply the open mapping edit?"
-            alert.addButton(withTitle: "Apply")
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Discard Edit").hasDestructiveAction = true
-            switch alert.runModal() {
-            case .alertFirstButtonReturn:
-                guard applyMappingEdit() else { return false }
-            case .alertThirdButtonReturn:
-                cancelMapping()
-            default:
-                return false
-            }
-        }
+        guard selectedControl == nil else { return false }
         guard dirty else { return true }
         let alert = NSAlert()
         alert.messageText = "Save changes to \(mapping?.device ?? "this device")?"
@@ -1354,7 +1361,11 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         precondition(menu.items.map(\.title) == ["Assign Shortcut…"])
         editMapping(menu.items[0])
         precondition(selectedControl == index && proposedShortcut == nil)
-        proposedShortcut = MappingShortcut(key: "p", mods: [])
+        acceptShortcut(characters: "p", code: 35, modifiers: [])
+        precondition(!capturingShortcut && proposedShortcut?.key == "p")
+        captureShortcut()
+        precondition(capturingShortcut && proposedShortcut == nil)
+        acceptShortcut(characters: "p", code: 35, modifiers: [])
         let added = applyMappingEdit()
         precondition(added && numberOfRows(in: mappingsTable) == count && dirty)
         let assignedMenu = mappingMenu(at: index)!
@@ -1366,11 +1377,12 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         editMappingLabel(label)
         precondition(mapping?.controls[index].shortcut?.label == "Play alternate")
         editMapping(assignedMenu.items[0])
-        proposedShortcut = MappingShortcut(key: "q", mods: [])
+        acceptShortcut(characters: "q", code: 12, modifiers: [.command])
         cancelMapping()
         precondition(mapping?.controls[index].shortcut?.key == "p")
         openMapping(at: index)
-        proposedShortcut = MappingShortcut(key: "q", mods: [], label: proposedShortcut?.label)
+        acceptShortcut(characters: "q", code: 12, modifiers: [])
+        precondition(proposedShortcut?.label == "Play alternate")
         let edited = applyMappingEdit()
         precondition(edited && mapping?.controls[index].shortcut?.key == "q")
         let saved = saveChanges()
@@ -1471,18 +1483,44 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         tabs.selectTabViewItem(at: 1)
         try capture(window, as: "Mappings")
         let closedHeight = mappingsTable.enclosingScrollView?.frame.height ?? 0
-        if let mapping, !mapping.controls.isEmpty { openMapping(at: 0) }
-        try capture(window, as: "Mappings Editing")
-        let editingHeight = mappingsTable.enclosingScrollView?.frame.height ?? 0
-        precondition(abs(closedHeight - editingHeight - mappingEditor.frame.height - 12) < 1)
+        if let mapping, !mapping.controls.isEmpty {
+            openMapping(at: 0)
+            if let alert = shortcutAlert {
+                precondition(capturingShortcut && alert.buttons.first?.isEnabled == false)
+                try capture(alert.window, as: "Capture Shortcut")
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command],
+                                             timestamp: 0, windowNumber: alert.window.windowNumber,
+                                             context: nil, characters: "s", charactersIgnoringModifiers: "s",
+                                             isARepeat: false, keyCode: 1)!
+                precondition(handleShortcutEvent(event) == nil)
+                precondition(!capturingShortcut && alert.buttons.first?.isEnabled == true)
+                alert.buttons.last?.performClick(nil)
+                precondition(capturingShortcut && alert.buttons.first?.isEnabled == false)
+                acceptShortcut(characters: "s", code: 1, modifiers: [.command, .shift])
+                try capture(alert.window, as: "Captured Shortcut")
+                window.endSheet(alert.window, returnCode: .alertSecondButtonReturn)
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+                precondition(selectedControl == nil)
+                precondition(self.mapping?.controls[0].shortcut == mapping.controls[0].shortcut)
+                let file = self.file!
+                let beforeApply = try Data(contentsOf: file)
+                openMapping(at: 0)
+                acceptShortcut(characters: "s", code: 1, modifiers: [.command, .shift])
+                shortcutAlert?.buttons.first?.performClick(nil)
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+                precondition(selectedControl == nil && dirty)
+                precondition(self.mapping?.controls[0].shortcut?.mods == ["cmd", "shift"])
+                let afterApply = try Data(contentsOf: file)
+                precondition(beforeApply == afterApply)
+            }
+        }
         window.setContentSize(NSSize(width: originalSize.width, height: originalSize.height + 160))
         try capture(window, as: "Mappings Tall")
-        let tallEditingHeight = mappingsTable.enclosingScrollView?.frame.height ?? 0
-        precondition(abs(tallEditingHeight - editingHeight - 160) < 1)
+        let tallHeight = mappingsTable.enclosingScrollView?.frame.height ?? 0
+        precondition(abs(tallHeight - closedHeight - 160) < 1)
         if let content = window.contentView {
             precondition(content.bounds.contains(saveButton.convert(saveButton.bounds, to: content)))
         }
-        cancelMapping()
         window.setContentSize(originalSize)
         tabs.selectTabViewItem(at: 0)
         window.contentView?.layoutSubtreeIfNeeded()
@@ -1636,8 +1674,5 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     func windowWillClose(_ notification: Notification) { stopBridge() }
 
-    func windowDidResignKey(_ notification: Notification) {
-        capturingShortcut = false
-        reset()
-    }
+    func windowDidResignKey(_ notification: Notification) { reset() }
 }
