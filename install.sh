@@ -2,6 +2,8 @@
 set -eu
 setopt extended_glob
 
+app_name='Resolve Control.app'
+legacy_app_name='MIDI Mapper.app'
 repo=${RESOLVE_CONTROL_REPO:-https://github.com/bettertomorrow-dev/Resolve-Control.git}
 ref=
 dry_run=false
@@ -90,13 +92,23 @@ preflight() {
 build() {
   local checkout=$1 destination=$2
   (cd "$checkout" && ./MIDI\ Mapper.command --self-test) || return
-  mv "$checkout/.scratch/MIDI Mapper.app" "$destination"
+  # Keep the build artifact compatible with installers from the prerelease.
+  mv "$checkout/.scratch/$legacy_app_name" "$destination"
+}
+
+installed_bundle() {
+  local bundle="$root/mappings/.app/$app_name"
+  if [[ ! -e "$bundle" && -e "$root/mappings/.app/$legacy_app_name" ]]; then
+    bundle="$root/mappings/.app/$legacy_app_name"
+  fi
+  print -r -- "$bundle"
 }
 
 offer_shortcut() {
   local applications="$HOME/Applications"
-  local shortcut="$applications/MIDI Mapper.app"
-  local bundle="$root/mappings/.app/MIDI Mapper.app"
+  local shortcut="$applications/$app_name"
+  local bundle
+  bundle=$(installed_bundle)
   if [[ -e "$shortcut" || -L "$shortcut" ]]; then
     print -r -- "Existing shortcut or app kept: $shortcut"
     print 'After moving the installation, check the old shortcut target. Remove the stale shortcut yourself, then rerun repair.'
@@ -124,8 +136,8 @@ if [[ -n "$ref" && ( ${#ref} != 40 || "$ref" != [[:xdigit:]]## ) ]]; then
   die 'Use a full 40-character commit ID.'
 fi
 if $repair; then
-  [[ -x "$root/mappings/.app/MIDI Mapper.app/Contents/MacOS/MIDIMapper" ]] ||
-    die 'No installed MIDI Mapper bundle at this destination.'
+  [[ -x "$(installed_bundle)/Contents/MacOS/MIDIMapper" ]] ||
+    die 'No installed Resolve Control bundle at this destination.'
   if ! $dry_run; then offer_shortcut; fi
   exit 0
 fi
@@ -153,7 +165,7 @@ trap 'exit 143' TERM
 
 if [[ "$mode" == update.sh ]]; then
   source_dir="$root/source"
-  live_app="$root/mappings/.app/MIDI Mapper.app"
+  live_app=$(installed_bundle)
   [[ -d "$source_dir/.git" && -d "$live_app" ]] || die 'Installation is incomplete.'
   mkdir "$root/.update-lock" || die 'Another update is running or left a lock.'
   lock="$root/.update-lock"
@@ -188,7 +200,7 @@ if [[ "$mode" == update.sh ]]; then
   backup=
   print "Updated to $target."
   /usr/bin/open -n "$live_app" ||
-    print -u2 'Update installed. Open MIDI Mapper.app manually to launch it.'
+    print -ru2 -- "Update installed. Open $live_app manually to launch it."
   exit 0
 fi
 
@@ -213,8 +225,8 @@ stage=$(mktemp -d "${root:h}/.resolve-control.XXXXXXXX")
 git clone --no-checkout --branch main -- "$repo" "$stage/source"
 git -C "$stage/source" checkout --detach "$ref"
 mkdir -p "$stage/mappings/.app"
-build "$stage/source" "$stage/mappings/.app/MIDI Mapper.app" || die 'Mapper build or self-test failed.'
-ln -s 'mappings/.app/MIDI Mapper.app' "$stage/MIDI Mapper.app"
+build "$stage/source" "$stage/mappings/.app/$app_name" || die 'Mapper build or self-test failed.'
+ln -s "mappings/.app/$app_name" "$stage/$app_name"
 cp -- "${0:A}" "$stage/update.sh"
 chmod +x "$stage/update.sh"
 check_destination
@@ -225,6 +237,6 @@ local_remaining=( "$stage"/*(DN) )
 print -r -- "Installed: $root"
 offer_shortcut
 print 'For bridge setup and Accessibility, see source/README.md. Bridge activation is manual.'
-if confirm 'Open MIDI Mapper now? [y/N]' no; then
-  /usr/bin/open "$root/mappings/.app/MIDI Mapper.app"
+if confirm 'Open Resolve Control now? [y/N]' no; then
+  /usr/bin/open "$root/mappings/.app/$app_name"
 fi

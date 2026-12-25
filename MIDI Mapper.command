@@ -16,7 +16,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>MIDIMapper</string>
 <key>CFBundleIdentifier</key><string>io.github.bettertomorrow-dev.resolve-control.mapper</string>
-<key>CFBundleName</key><string>MIDI Mapper</string>
+<key>CFBundleName</key><string>Resolve Control</string>
+<key>CFBundleDisplayName</key><string>Resolve Control</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 </dict></plist>
 PLIST

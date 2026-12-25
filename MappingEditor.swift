@@ -584,7 +584,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         guard AXIsProcessTrusted() else {
             let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
-            status.stringValue = "Grant MIDI Mapper Accessibility access, then enable the bridge again."
+            status.stringValue = "Grant Resolve Control Accessibility access, then enable the bridge again."
             return
         }
         bridge.arm()

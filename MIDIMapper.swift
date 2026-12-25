@@ -268,7 +268,7 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
             catch { NSApp.presentError(error) }
             return
         }
-        let title = NSTextField(labelWithString: "Traktor MIDI Mapper")
+        let title = NSTextField(labelWithString: "MIDI Signal Recorder")
         title.font = .systemFont(ofSize: 23, weight: .semibold)
         let instructions = NSTextField(wrappingLabelWithString: "Hold Space or click Start Recording. Use one control on the Traktor, then release Space or click Stop Recording. Label the signals you want to keep and click Save Signals.")
         status.font = .systemFont(ofSize: 13, weight: .medium)
@@ -347,7 +347,7 @@ final class Mapper: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             return event
         }
-        midiError = MIDIClientCreateWithBlock("MIDI Mapper" as CFString, &client) { _ in }
+        midiError = MIDIClientCreateWithBlock("Resolve Control" as CFString, &client) { _ in }
         if midiError == noErr {
             midiError = MIDIInputPortCreateWithBlock(client, "MIDI input" as CFString, &port) { [weak self] list, connection in
                 let serial = connection.map { Int(bitPattern: $0) } ?? 0
@@ -717,7 +717,7 @@ if CommandLine.arguments.contains("--self-test") {
     let installRoot = directory.appendingPathComponent("Custom Resolve Control", isDirectory: true)
     let applications = directory.appendingPathComponent("User Applications", isDirectory: true)
     try FileManager.default.createDirectory(at: applications, withIntermediateDirectories: true)
-    let bundleName = "MIDI Mapper.app"
+    let bundleName = "Resolve Control.app"
     let directBundle = installRoot.appendingPathComponent(bundleName, isDirectory: true)
     let hiddenBundle = installRoot.appendingPathComponent("mappings/.app/\(bundleName)", isDirectory: true)
     let installLauncher = installRoot.appendingPathComponent("Hidden Mapper.app")
@@ -815,7 +815,7 @@ if CommandLine.arguments.contains("--self-test") {
     let recorderItem = NSMenuItem(title: "Signal Recorder", action: #selector(Mapper.showRecorder), keyEquivalent: "")
     recorderItem.target = delegate
     appMenu.addItem(recorderItem)
-    appMenu.addItem(withTitle:"Quit MIDI Mapper",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+    appMenu.addItem(withTitle:"Quit Resolve Control",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
     item.submenu = appMenu
     let editItem = NSMenuItem()
     let editMenu = NSMenu(title:"Edit")

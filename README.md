@@ -13,11 +13,14 @@ Gamepad support and a possible Salai integration are ideas for future exploratio
 - macOS with Git and Swift from Xcode Command Line Tools or Xcode.
 - A CoreMIDI controller and DaVinci Resolve for live shortcut delivery.
 
-MIDI Mapper needs Accessibility only for live shortcuts. Learning controls
+Resolve Control needs Accessibility only for live shortcuts. Learning controls
 and saving mappings work without it. The bridge starts off. Click
 **Enable Resolve Bridge…** to opt in. It sends keyboard events only while
-DaVinci Resolve is the active app. Click **Stop Resolve Bridge** or quit Mapper
-to end the session.
+DaVinci Resolve is the active app. Click **Stop Resolve Bridge** or quit Resolve Control
+to end the session. If macOS asks for access, grant it to the installed
+**Resolve Control** app in **System Settings → Privacy & Security → Accessibility**.
+Return to Resolve Control and enable the bridge again. If it still asks after
+the grant, quit and reopen that same app, then retry on a copied timeline.
 
 The optional legacy Lua workflow requires Hammerspoon. It needs its own
 Accessibility grant for live shortcuts.
@@ -46,15 +49,17 @@ with the same command to check dependencies without cloning or installing.
 If a dependency is missing, follow the installer’s instructions and rerun it.
 Homebrew is optional. The installer uses your existing developer tools and needs no sudo.
 
-Open `MIDI Mapper.app` in Finder. The installer can also create a shortcut in
+Open `Resolve Control.app` in Finder. The installer can also create a shortcut in
 `~/Applications` if you opt in. It points directly to the real bundle. If you
 move the installation, both the app and mappings move with it. Check the target
 of the old shortcut and remove it if stale. Then run the downloaded installer with
 `--destination "/new/path/Resolve Control" --repair-shortcut` to recreate it.
-The installer keeps any existing app or link at that name. The real bundle lives at `mappings/.app/MIDI Mapper.app`. Keep your user data
+The installer keeps any existing app or link at that name. The real bundle lives at `mappings/.app/Resolve Control.app`. Keep your user data
 in `mappings/` and use `source/` for the Git checkout. The Signal Recorder uses
 `mappings/signals.local.json`. The mapping editor saves a separate JSON file
-per MIDI input.
+per MIDI input. An update of a prerelease install can retain its original
+`MIDI Mapper.app` filename so existing shortcuts keep working. New installs
+use `Resolve Control.app`.
 
 ### Review or pin a version
 
@@ -74,14 +79,14 @@ rm -f "$installer"
 
 ## Update or reinstall
 
-Quit MIDI Mapper, then run `./update.sh` inside the installation. It fetches
+Quit Resolve Control, then run `./update.sh` inside the installation. It fetches
 `main` from the checkout's origin and shows the commit IDs and changes before
 asking to build. It builds and runs the Mapper self-test in a temporary directory.
 A failed build or self-test leaves the old app and mappings in place. The updater
 requires a clean, fast-forwardable checkout. Back up or stash local edits before
 retrying. Updates run only when you call the script.
 
-To reinstall, quit Mapper and back up your mappings and any local source changes.
+To reinstall, quit Resolve Control and back up your mappings and any local source changes.
 Move the old Resolve Control folder aside, then run the installer again in its
 parent folder. Restore your mapping JSON and any local bridge configuration from
 the backup. Keep the backup until you verify the new installation. For removal,
@@ -113,15 +118,15 @@ checkout's origin.
 Running `update.sh` without arguments asks for confirmation in Terminal.
 Use the CLI for updates. This build has no updater menu.
 
-## Set up MIDI Mapper on a Mac
+## Set up Resolve Control on a Mac
 
 1. Install Xcode Command Line Tools if `swiftc` is unavailable.
 2. Connect your MIDI controller. For the Traktor S2 Mk3, hold **left FLX** while connecting USB and look for the green pad flash. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
-3. Open the installed **MIDI Mapper.app**. For development, run `./"MIDI Mapper.command"` in the checkout.
+3. Open the installed **Resolve Control.app**. For development, run `./"MIDI Mapper.command"` in the checkout.
 4. Choose your input under **Choose MIDI Device**. Operate the controller. **MIDI Controls** adds a row and counts messages for each control. The three most recently used controls stay highlighted. Click a name to edit it.
 5. In **Resolve Mappings**, use the row’s **…** menu to assign or edit its shortcut. Click an assigned row’s **Mapping Label** cell to edit its label. Press the shortcut in the sheet, then click **Apply**. Click **Save Config** to save changes for the selected device.
-6. On a copied Resolve timeline, close any active Hammerspoon MIDI bridge. In Mapper, click **Enable Resolve Bridge…** and confirm. If macOS asks for Accessibility access, grant it to **MIDI Mapper** and enable the bridge again.
-7. Bring Resolve to the foreground and press the pad. Click **Stop Resolve Bridge** or quit Mapper to end the session.
+6. On a copied Resolve timeline, close any active Hammerspoon MIDI bridge. In Mapper, click **Enable Resolve Bridge…** and confirm. If macOS asks for Accessibility access, grant it to **Resolve Control** and enable the bridge again.
+7. Bring Resolve to the foreground and press the pad. Click **Stop Resolve Bridge** or quit Resolve Control to end the session.
 
 Both tabs show the device selected in the header. Each device has its own file.
 Different devices can use the same MIDI message and the same Resolve shortcut.
@@ -135,13 +140,13 @@ the Resolve bridge.
 
 Mapper sends shortcuts to the foreground Resolve process. It cannot identify the active panel or timeline. A disconnect stops the bridge and releases held keys. Reconnect the same MIDI endpoint, then enable the bridge again. This build routes one selected input at a time. Mapping files remain separate per input.
 
-The older event recorder is available under **MIDI Mapper → Signal Recorder**. An existing verified Hammerspoon setup can still use its Lua mapping through the workflow below.
+The older event recorder is available under **Resolve Control → Signal Recorder**. An existing verified Hammerspoon setup can still use its Lua mapping through the workflow below.
 
 ## Optional legacy Hammerspoon setup
 
 Use `source/resolve-midi.lua` from the installation and keep your private Lua
 mapping in `mappings/`. Pass its absolute path as the second argument to
-`start()`. The Lua bridge can run with MIDI Mapper closed.
+`start()`. The Lua bridge can run with Resolve Control closed.
 
 1. Open **Console** from Hammerspoon's menu when no other MIDI bridge session is active. Run these lines separately. Substitute the absolute path to the Lua file. These console commands leave your existing `init.lua` intact.
 
@@ -183,9 +188,9 @@ Imported touch bindings still hold their key until touch-up, focus loss,
 disconnect or Stop. Returning to Resolve after focus loss requires a fresh
 touch-down. Existing rotation mappings that depend on a held touch still work.
 
-After building, run `open -n ".scratch/MIDI Mapper.app" --args --mapping-demo`
-for a synthetic Play press followed by touch, rotation and release. This mode
-does not open MIDI, write mappings or deliver shortcuts.
+To open the built-in synthetic mapping demo from an installed copy, run
+`open -n "./Resolve Control.app" --args --mapping-demo` from its installation
+folder. This mode does not open MIDI, write mappings or deliver shortcuts.
 
 ### JSON contract v2
 
