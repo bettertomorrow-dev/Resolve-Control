@@ -7,8 +7,8 @@ cd -- "${0:A:h}"
 app="$PWD/.scratch/MIDI Mapper.app"
 exe="$app/Contents/MacOS/MIDIMapper"
 mkdir -p "$app/Contents/MacOS"
-if [[ ! -x "$exe" || MIDIMapper.swift -nt "$exe" ]]; then
-  /usr/bin/swiftc -swift-version 5 MIDIMapper.swift -o "$exe"
+if [[ ! -x "$exe" || MIDIMapper.swift -nt "$exe" || MappingEditor.swift -nt "$exe" ]]; then
+  /usr/bin/swiftc -swift-version 5 MIDIMapper.swift MappingEditor.swift -o "$exe"
 fi
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

@@ -42,3 +42,65 @@ To remove the console integration, run `resolveMidiTrial.stop(); resolveMidiTria
 The S2 Mk3 setup supplied real MIDI events for the demonstrated workflow. On macOS 26.5.2 arm64, a fresh local build passed the Mapper self-test with synthetic events. `test.lua` passed against the Lua bridge with mocked MIDI, focus and keystrokes, including menu reconnect logic. Run it with `lua test.lua` or `luajit test.lua` if installed.
 
 A clean Mac still needs an end-to-end pass through first launch, permissions, real MIDI capture and shortcut delivery on a copied timeline. Other controllers, macOS versions and physical KVM reconnect behavior are unverified here.
+
+## Controls and Mappings prototype
+
+Build and open with `./"MIDI Mapper.command"`, then click **Controls & Mappings**.
+The build places the app at `.scratch/MIDI Mapper.app` in this checkout. Connect one
+Traktor in MIDI mode. In **Controls**, click **Learn**, operate the control, name
+it and click **Save Control**. In **Mappings**, select that control, click **Capture
+Shortcut**, press the shortcut, then click **Save Mapping**. Operate the control
+again with this window focused to see the action. The prototype only displays
+shortcuts.
+
+For a note release, choose **Note release** before learning. For a relative jog,
+learn each direction as a separate exact event. For the right jog, learn its note
+press as **Note touch · hold K**. Learn the two directions with that control
+selected under **Rotation condition**. Use **Mappings** to assign each direction.
+Focus loss or disconnect clears the preview's held state.
+
+Run `open -n ".scratch/MIDI Mapper.app" --args --mapping-demo` after building to see
+a synthetic play press followed by touch, rotation and release. This mode does
+not open MIDI or save files.
+
+### JSON contract v1
+
+The install layout places `source/`, `mappings/`, `MIDI Mapper.app` and `update.sh`
+in the same Resolve Control directory. The checkout launcher uses
+`~/Library/Application Support/Resolve Control Prototype/mappings/` for the
+prototype. Each `device-<uid>.json` holds one CoreMIDI endpoint's mapping. The
+Mapper stores both UID and display name and checks both before editing.
+An installed app writes to the sibling `mappings/` directory.
+
+A device file has `version`, `uid`, `device` and `controls`. Each control has a
+unique `label` plus `bytes` for its MIDI message. Include `shortcut` with `key`
+and `mods` to assign a keyboard shortcut. A shortcut may have a `label`.
+A release matches either note-off or note-on with velocity zero. A touch
+control adds `release` for its note-up and uses its shortcut as a hold.
+A rotation can name that touch control under `whileHeld`. Call reset when
+the input session ends or focus changes. The same shortcut can appear on
+multiple controls. The validator rejects competing actions for one exact
+message. A wrapped jog uses address bytes, plus `wrap` with `direction` (-1
+or 1), `modulus` and `maxDelta`. The two directions share position and limits.
+The first position establishes a baseline. Steps larger than the limit
+update that baseline without firing a shortcut.
+
+`mapping-preview.lua` validates the whole directory and listens in Hammerspoon
+with `dofile(pathToPreview).start(pathToMappings)`. Keep the returned module
+and call `stop()` when done. Restart to reload files. The dry preview uses
+unique names and rejects duplicate configured names. Hammerspoon's MIDI API
+does not expose the CoreMIDI endpoint UID, so this preview cannot prove that
+a replacement with the same name is the same controller. Live JSON dispatch
+needs UID-aware routing before it can safely enable keystrokes.
+
+`migrate-mapping.lua` converts a trusted, already-loaded legacy mapping table,
+with a separately chosen UID and display name. It returns a validated table
+for local JSON serialization. Use a copy of the input and keep both the Lua
+mapping and any separate Mapper signal captures. Conversion groups legacy
+bindings into named exact events, plus wrap and touch controls where present.
+The existing Lua bridge remains available for the existing verified setup.
+
+Review still needed for wrapped jog learning and editing, multiple physical
+devices in Mapper, and stable device identity across reconnects and Macs.
+The editor refuses to rewrite configurations that contain wrapped controls.
+`lua test-mapping-json.lua` exercises the contract and synthetic conversion.
