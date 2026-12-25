@@ -752,7 +752,7 @@ if CommandLine.arguments.contains("--self-test") {
     if let capturePath = ProcessInfo.processInfo.environment["RESOLVE_CONTROL_TEST_SCREENSHOTS"] {
         try testedEditor.captureTestTabs(to: URL(fileURLWithPath: capturePath))
     }
-    print("Mappings: add, edit, cancel, delete, save and reopen OK.")
+    print("Mappings: assign, edit, cancel, clear, save and reopen with stable rows OK.")
     print("Controls: distinct MIDI events, stable selection, grouping, rename, removal and reload OK.")
     print("Device Save: staged removal, touch hold, disconnect and failed-write recovery OK.")
     var target: pid_t? = nil

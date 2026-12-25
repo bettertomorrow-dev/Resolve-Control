@@ -113,12 +113,12 @@ Use the CLI for updates. This build has no updater menu.
 2. Connect your MIDI controller. For the Traktor S2 Mk3, hold **left FLX** while connecting USB and look for the green pad flash. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
 3. Open the installed **MIDI Mapper.app**. For development, run `./"MIDI Mapper.command"` in the checkout.
 4. Choose your input under **Choose MIDI Device**. Operate the controller and select its events in **Live MIDI events**. Use Command-click to select multiple rows. Click **Create Control** and enter a name.
-5. In **Mappings**, pick an unassigned gesture and click **Add Mapping**, or click **Edit** on an existing row. Click **Capture Shortcut**, press the shortcut, then click **Apply**. Operate the controller again with Mapper focused to check the preview. Click **Save** to write all changes for that device.
+5. In **Mappings**, click **Assign** on an unassigned gesture or **Edit** beside its existing shortcut. Click **Capture Shortcut**, press the shortcut, then click **Apply**. Operate the controller again with Mapper focused to check the preview. Click **Save** to write all changes for that device.
 6. On a copied Resolve timeline, close any active Hammerspoon MIDI bridge. In Mapper, click **Enable Resolve Bridge…** and confirm. If macOS asks for Accessibility access, grant it to **MIDI Mapper** and enable the bridge again.
 7. Bring Resolve to the foreground and press the pad. Click **Stop Resolve Bridge** or quit Mapper to end the session.
 
-**Delete** removes the mapping row and keeps the learned control. Use **Remove…**
-in **Controls** to remove a physical control. Touch controls retain their required
+**Clear** returns the gesture to **Unassigned** and keeps it in the table.
+Use **Remove…** in **Controls** to remove a physical control. Touch controls retain their required
 hold shortcut. You can edit it in **Mappings**. Mapper marks edits as **Unsaved changes**
 and asks whether to save them when you close the window or switch devices.
 If the device disconnects, you can still save its edits. Save before enabling
