@@ -345,7 +345,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 570),
                                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     private let saveButton = NSButton(title: "Save Config", target: nil, action: nil)
-    private let changeStatus = NSTextField(labelWithString: "")
     private var savedMapping: DeviceMapping?
     private var migrationAvailable = false {
         didSet { updateSaveButton() }
@@ -357,12 +356,11 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private var dirty = false {
         didSet {
             window.isDocumentEdited = dirty
-            changeStatus.stringValue = dirty ? "Unsaved changes" : ""
+            updateWindowTitle()
             updateSaveButton()
         }
     }
     private let status = NSTextField(labelWithString: "")
-    private let preview = NSTextField(labelWithString: "Preview only • No keystrokes sent")
     let devices = NSPopUpButton()
     var deviceChanged: ((Int) -> Void)?
     let bridge = MappingBridge()
@@ -387,10 +385,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private var capturingShortcut = false
     private var mapping: DeviceMapping?
     private var file: URL?
-    private lazy var previewBridge = MappingBridge(target: { [weak self] in self?.window.isKeyWindow == true ? 0 : nil },
-        deliver: { _, _, _ in }, report: { [weak self] control, phase, shortcut in
-            self?.showPreview(control, phase, shortcut)
-        })
     private var directory: URL
     private var monitor: Any?
     private var endpoint: MIDIEndpointRef = 0
@@ -398,7 +392,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     init(directory: URL) {
         self.directory = directory
         super.init()
-        window.title = "Resolve Control"
+        updateWindowTitle()
         window.delegate = self
         window.isReleasedWhenClosed = false
         func tab(_ title: String, _ rows: [NSView], fillsHeight: Bool = false) {
@@ -479,19 +473,22 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         devices.action = #selector(selectDevice)
         bridgeButton.target = self
         bridgeButton.action = #selector(toggleBridge)
-        let toolbar = NSStackView(views: [devices, bridgeButton])
+        let toolbarSpacer = NSView()
+        toolbarSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let toolbar = NSStackView(views: [devices, bridgeButton, toolbarSpacer, saveButton])
+        toolbar.alignment = .centerY
         saveButton.target = self
         saveButton.action = #selector(saveDeviceMapping)
         saveButton.keyEquivalent = "s"
         saveButton.keyEquivalentModifierMask = .command
         saveButton.isEnabled = false
-        let saveRow = NSStackView(views: [saveButton, changeStatus])
-        let content = NSStackView(views: [toolbar, status, tabs, saveRow, preview])
+        let content = NSStackView(views: [toolbar, status, tabs])
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 8
         content.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
-        tabs.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -32).isActive = true
+        toolbar.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -32).isActive = true
+        tabs.widthAnchor.constraint(equalTo: toolbar.widthAnchor).isActive = true
         tabs.heightAnchor.constraint(greaterThanOrEqualToConstant: 395).isActive = true
         tabs.setContentHuggingPriority(.defaultLow, for: .vertical)
         window.contentView = content
@@ -561,6 +558,13 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
 
     @objc private func selectDevice() { deviceChanged?(devices.indexOfSelectedItem) }
 
+    private func updateWindowTitle() {
+        var title = "Resolve Control"
+        if !bridge.enabled { title += " · Preview Only" }
+        if dirty { title += " · Unsaved Changes" }
+        window.title = title
+    }
+
     @objc private func toggleBridge() {
         if bridge.enabled { stopBridge(); return }
         guard !dirty else {
@@ -584,6 +588,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             return
         }
         bridge.arm()
+        updateWindowTitle()
         bridgeButton.title = "Stop Resolve Bridge"
         status.stringValue = "Bridge enabled · Activate Resolve to use shortcuts."
     }
@@ -591,6 +596,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     func stopBridge() {
         let wasEnabled = bridge.enabled
         bridge.stop()
+        updateWindowTitle()
         bridgeButton.title = "Enable Resolve Bridge…"
         if wasEnabled { status.stringValue = "Bridge stopped." }
     }
@@ -614,7 +620,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             window.endSheet(alert.window, returnCode: .alertSecondButtonReturn)
         }
         stopBridge()
-        reset()
         var uid: Int32 = 0
         let connected = source != 0 &&
             MIDIObjectGetIntegerProperty(source, kMIDIPropertyUniqueID, &uid) == noErr && uid != 0
@@ -1194,10 +1199,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         guard file != nil else { return false }
         do {
             try next.validate()
-            if stopLive {
-                stopBridge()
-                reset()
-            }
+            if stopLive { stopBridge() }
             mapping = next
             dirty = true
             return true
@@ -1261,10 +1263,16 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         savedMapping = initial
         mapping = initial
         let baseline = try Data(contentsOf: url)
+        precondition(window.title == "Resolve Control · Preview Only" && !window.isDocumentEdited)
+        bridge.arm()
+        updateWindowTitle()
+        precondition(window.title == "Resolve Control")
+        stopBridge()
         clearShortcut(at: 1)
         precondition(!dirty && mapping?.controls[1].shortcut == initial.controls[1].shortcut)
         clearShortcut(at: 0)
         precondition(dirty && mapping?.controls[0].shortcut == nil)
+        precondition(window.title == "Resolve Control · Preview Only · Unsaved Changes" && window.isDocumentEdited)
         precondition(mapping?.controls[0].label == initial.controls[0].label)
         let beforeSave = try Data(contentsOf: url)
         precondition(beforeSave == baseline)
@@ -1277,6 +1285,7 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         file = url
         let didSave = saveChanges()
         precondition(didSave && !dirty)
+        precondition(window.title == "Resolve Control · Preview Only" && !window.isDocumentEdited)
         let saved = try DeviceMapping.read(Data(contentsOf: url), version: 2)
         precondition(saved.controls[0].shortcut == nil)
         precondition(saved.controls[1].shortcut == initial.controls[1].shortcut)
@@ -1491,7 +1500,11 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         let tallHeight = mappingsTable.enclosingScrollView?.frame.height ?? 0
         precondition(abs(tallHeight - closedHeight - 160) < 1)
         if let content = window.contentView {
-            precondition(content.bounds.contains(saveButton.convert(saveButton.bounds, to: content)))
+            let saveFrame = saveButton.convert(saveButton.bounds, to: content)
+            let deviceFrame = devices.convert(devices.bounds, to: content)
+            precondition(content.bounds.contains(saveFrame))
+            precondition(abs(content.bounds.maxX - saveFrame.maxX - 16) < 6)
+            precondition(abs(saveFrame.midY - deviceFrame.midY) < 4)
         }
         window.setContentSize(originalSize)
         tabs.selectTabViewItem(at: 0)
@@ -1628,23 +1641,10 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         if (window.isVisible || endpoint == 0) && NSApp.modalWindow == nil { discover(bytes) }
         guard let mapping else { return }
         bridge.receive(bytes, mapping: mapping)
-        guard window.isKeyWindow else { return }
-        previewBridge.arm()
-        previewBridge.receive(bytes, mapping: mapping)
-    }
-
-    private func showPreview(_ control: MappingControl, _ phase: String, _ shortcut: MappingShortcut) {
-        preview.stringValue = "\(control.label) → \(phase) \(shortcut.display)  •  Preview only"
-    }
-
-    func reset() {
-        if previewBridge.hasHeldKeys { preview.stringValue = "Released held shortcuts • Preview only" }
-        previewBridge.stop()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { confirmLeaving() }
 
     func windowWillClose(_ notification: Notification) { stopBridge() }
 
-    func windowDidResignKey(_ notification: Notification) { reset() }
 }

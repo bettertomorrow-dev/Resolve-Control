@@ -762,7 +762,7 @@ if CommandLine.arguments.contains("--self-test") {
     }
     print("Mappings: shortcut capture, retry, apply, cancel, label preservation, save and reopen OK.")
     print("MIDI Controls: discovery, note release variants, three-row recency, scoped Detect and reload OK.")
-    print("Device Save: staged removal, touch hold, disconnect and failed-write recovery OK.")
+    print("Device Save: window title, staged removal, touch hold, disconnect and failed-write recovery OK.")
     var target: pid_t? = nil
     var emitted: [String] = []
     let bridge = MappingBridge(target: { target }, deliver: { shortcut, down, pid in
