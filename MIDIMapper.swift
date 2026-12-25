@@ -752,6 +752,8 @@ if CommandLine.arguments.contains("--self-test") {
     try MappingEditor(directory: directory).verifyStagedSaving(bridgeMap)
     try MappingEditor(directory: directory).verifyPhysicalControls(bridgeMap)
     try MappingEditor(directory: directory).verifyDeviceIsolation()
+    MappingEditor(directory: directory).verifyColumnResizing()
+    print("Both tables keep user-adjusted widths on window resize; action columns stay fixed.")
     print("Device isolation: switch, discover, assign, save and reopen independent overlapping input and shortcut OK.")
     try MappingEditor(directory: directory).verifyReservedCondition()
     print("JSON contract: reserved composite condition rejected without changing the file.")

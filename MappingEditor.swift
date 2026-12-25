@@ -416,16 +416,17 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             item.view = view
             tabs.addTabViewItem(item)
         }
-        func table(_ table: NSTableView, columns: [(String, CGFloat)]) -> NSScrollView {
-            for (title, width) in columns {
+        func table(_ table: NSTableView, columns: [(String, CGFloat, CGFloat)]) -> NSScrollView {
+            for (title, width, minimum) in columns {
                 let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(title))
                 column.title = title
+                column.minWidth = minimum
                 column.width = width
-                column.minWidth = title == "Actions" ? width : 70
-                column.resizingMask = .autoresizingMask
-                if title == "Actions" {
+                if title == "…" || title == "Actions" {
                     column.maxWidth = width
                     column.resizingMask = []
+                } else {
+                    column.resizingMask = .userResizingMask
                 }
                 table.addTableColumn(column)
             }
@@ -434,37 +435,31 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             table.usesAlternatingRowBackgroundColors = true
             table.style = .plain
             table.rowHeight = 20
-            table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+            table.allowsColumnReordering = false
+            table.allowsColumnResizing = true
+            table.columnAutoresizingStyle = .noColumnAutoresizing
             let scroll = NSScrollView()
             scroll.hasVerticalScroller = true
+            scroll.hasHorizontalScroller = true
+            scroll.autohidesScrollers = true
             scroll.documentView = table
             return scroll
         }
         let controlList = table(controlsTable, columns: [
-            ("MIDI Message", 112), ("Qty", 45), ("Control Type", 225), ("Name", 185), ("…", 42),
+            ("MIDI Message", 104, 85), ("Qty", 44, 37), ("Control Type", 200, 125),
+            ("Name", 202, 78), ("…", 36, 36),
         ])
         controlsTable.rowHeight = 26
-        controlsTable.allowsColumnReordering = false
-        controlsTable.columnAutoresizingStyle = .noColumnAutoresizing
-        for column in controlsTable.tableColumns {
-            column.minWidth = 34
-            column.resizingMask = []
-        }
         tab("MIDI Controls", [controlList], fillsHeight: true)
         if let page = tabs.tabViewItem(at: 0).view {
             controlList.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -28).isActive = true
         }
         let mappingScroll = table(mappingsTable, columns: [
-            ("Hardware Gesture", 240), ("Shortcut", 100), ("Mapping Label", 110), ("Actions", 55),
+            ("Hardware Gesture", 250, 120), ("Shortcut", 116, 72),
+            ("Mapping Label", 160, 88), ("Actions", 48, 48),
         ])
         mappingScroll.setContentHuggingPriority(.defaultLow, for: .vertical)
         mappingsTable.rowHeight = 24
-        mappingsTable.allowsColumnReordering = false
-        mappingsTable.columnAutoresizingStyle = .noColumnAutoresizing
-        for column in mappingsTable.tableColumns.dropLast() {
-            column.minWidth = 58
-            column.resizingMask = []
-        }
         tab("Resolve Mappings", [mappingScroll], fillsHeight: true)
         if let page = tabs.tabViewItem(at: 1).view {
             mappingScroll.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -28).isActive = true
@@ -493,8 +488,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         tabs.setContentHuggingPriority(.defaultLow, for: .vertical)
         window.contentView = content
         window.contentMinSize = NSSize(width: 555, height: 570)
-        sizeMappingColumns()
-        sizeControlColumns()
         focusObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.bridge.focusChanged() }
@@ -725,30 +718,6 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         mappingsTable.reloadData()
     }
 
-    func windowDidResize(_ notification: Notification) {
-        sizeControlColumns()
-        sizeMappingColumns()
-    }
-
-    private func sizeControlColumns() {
-        let columns = controlsTable.tableColumns
-        guard columns.count == 5 else { return }
-        let available = window.contentLayoutRect.width - 105
-        let widths: [CGFloat] = [92, 40, 190, max(52, available - 440), 36]
-        for (column, width) in zip(columns, widths) { column.width = width }
-    }
-
-    private func sizeMappingColumns() {
-        let columns = mappingsTable.tableColumns
-        guard columns.count == 4 else { return }
-        let textWidth = window.contentLayoutRect.width - columns[3].width - 130
-        let shortcutWidth = max(58, floor(textWidth * 0.22))
-        let labelWidth = max(58, floor(textWidth * 0.27))
-        columns[0].width = textWidth - shortcutWidth - labelWidth
-        columns[1].width = shortcutWidth
-        columns[2].width = labelWidth
-    }
-
     private func mayOpenMapping() -> Bool {
         guard selectedControl == nil else {
             status.stringValue = "Apply or cancel the shortcut editor first."
@@ -901,10 +870,12 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                 }
                 title = type.rawValue
             case "Name":
-                let field = NSTextField(string: control.physicalName)
+                let name = control.physicalName
+                let placeholder = isUntitledName(name)
+                let field = NSTextField(string: placeholder ? "" : name)
                 field.isBordered = false
                 field.drawsBackground = false
-                field.placeholderString = "Untitled"
+                field.placeholderString = placeholder ? name : nil
                 field.tag = row
                 field.target = self
                 field.action = #selector(renameFromField(_:))
@@ -1119,11 +1090,17 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         shortcutAlert?.buttons.first?.isEnabled = false
     }
 
+    private func isUntitledName(_ name: String) -> Bool {
+        name == "Untitled" || name.range(of: "^Untitled [0-9]+$", options: .regularExpression) != nil
+    }
+
     @objc private func renameFromField(_ sender: NSTextField) {
         guard let control = physicalControl(at: sender.tag) else { return }
         let name = sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let placeholder = isUntitledName(control.physicalName)
+        if name.isEmpty && placeholder { sender.stringValue = ""; return }
         guard !name.isEmpty, !physicalNames.contains(name) || name == control.physicalName else {
-            sender.stringValue = control.physicalName
+            sender.stringValue = placeholder ? "" : control.physicalName
             status.stringValue = "Enter a unique control name."
             return
         }
@@ -1444,6 +1421,23 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         precondition(!bridge.enabled)
     }
 
+    func verifyColumnResizing() {
+        let tables = [controlsTable, mappingsTable]
+        for table in tables {
+            precondition(table.allowsColumnResizing)
+            for column in table.tableColumns.dropLast() {
+                precondition(column.resizingMask.contains(.userResizingMask) && column.minWidth > 0)
+            }
+            guard let actions = table.tableColumns.last else { preconditionFailure("Missing actions") }
+            precondition(actions.resizingMask.isEmpty && actions.minWidth == actions.maxWidth)
+            table.tableColumns[0].width += 31
+        }
+        let widths = tables.map { $0.tableColumns.map(\.width) }
+        window.setContentSize(NSSize(width: 625, height: 700))
+        window.contentView?.layoutSubtreeIfNeeded()
+        precondition(tables.map { $0.tableColumns.map(\.width) } == widths)
+    }
+
     func captureTestTabs(to directory: URL) throws {
         window.center()
         window.orderBack(nil)
@@ -1470,8 +1464,10 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         let originalSize = window.contentView?.bounds.size ?? .zero
         tabs.selectTabViewItem(at: 0)
         try capture(window, as: "Controls")
+        precondition(controlsTable.rect(ofColumn: 4).maxX <= controlsTable.enclosingScrollView!.contentSize.width)
         tabs.selectTabViewItem(at: 1)
         try capture(window, as: "Mappings")
+        precondition(mappingsTable.rect(ofColumn: 3).maxX <= mappingsTable.enclosingScrollView!.contentSize.width)
         let closedHeight = mappingsTable.enclosingScrollView?.frame.height ?? 0
         if let mapping, !mapping.controls.isEmpty {
             openMapping(at: 0)
@@ -1554,6 +1550,15 @@ final class MappingEditor: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         for event in [press, release, zeroRelease, press] { receive(event) }
         precondition(physicalNames.count == initialCount + 1)
         let button = mapping!.controls.last!
+        let nameColumn = controlsTable.tableColumns[3]
+        let nameField = tableView(controlsTable, viewFor: nameColumn, row: initialCount) as! NSTextField
+        precondition(nameField.isEditable && nameField.stringValue.isEmpty && nameField.placeholderString == "Untitled")
+        renameFromField(nameField)
+        precondition(mapping?.controls.last?.controlID == button.controlID)
+        nameField.stringValue = "Renamed pad"
+        renameFromField(nameField)
+        precondition(mapping?.controls.last?.physicalName == "Renamed pad")
+        precondition(mapping?.controls.last?.controlID == button.controlID)
         precondition(counts[button.controlID] == 4)
         let noteGestures = mapping?.controls.filter { $0.controlID == button.controlID } ?? []
         precondition(noteGestures.count == 2)
