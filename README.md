@@ -6,13 +6,15 @@ Resolve Control is an experimental macOS project for controlling DaVinci Resolve
 
 Gamepad support and a possible Salai integration are ideas for future exploration.
 
-The demonstrated setup uses the S2 Mk3 in MIDI mode. MIDI Mapper records its events through CoreMIDI. Hammerspoon listens to the same MIDI source independently and sends shortcuts to the active Resolve app. The Mapper window can be closed while editing.
-
 ## Requirements
 
-- A Mac with DaVinci Resolve Free and Hammerspoon with the Lua console and `hs.midi`.
-- Xcode Command Line Tools or Xcode with a working `swiftc` to build MIDI Mapper. [Apple setup](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/)
-- An S2 Mk3 with firmware that supports MIDI mode. The Mapper window looks for a CoreMIDI source named like a Traktor Kontrol S2. Other controllers can be tried through Hammerspoon capture, with compatibility checked per device.
+- macOS with Git and Swift from Xcode Command Line Tools or Xcode.
+- A CoreMIDI controller and DaVinci Resolve for live shortcut delivery.
+
+MIDI Mapper can learn controls, save shortcuts and run its native Resolve
+bridge without Hammerspoon. Only live delivery needs Accessibility for MIDI
+Mapper. The legacy Lua bridge requires Hammerspoon and its own Accessibility
+grant for live delivery.
 
 ## Install from source
 
@@ -47,11 +49,10 @@ Open `MIDI Mapper.app` in Finder. The installer can also create a shortcut in
 move the installation, both the app and mappings move with it. Check the target
 of the old shortcut and remove it if stale. Then run the reviewed installer with
 `--destination "/new/path/Resolve Control" --repair-shortcut` to recreate it.
-The installer keeps any existing app or link at that name. The real bundle lives at
-`mappings/.app/MIDI Mapper.app` so the current Mapper saves its JSON in
-`mappings/`. Treat `mappings/` as user data and `source/` as the Git checkout.
-The shared JSON location is `mappings/signals.local.json`. Any mapping prototype
-that changes how Mapper locates its data should preserve this installed path.
+The installer keeps any existing app or link at that name. The real bundle lives at `mappings/.app/MIDI Mapper.app`. Keep your user data
+in `mappings/` and use `source/` for the Git checkout. The Signal Recorder uses
+`mappings/signals.local.json`. The mapping editor saves a separate JSON file
+per MIDI input.
 
 ## Update or reinstall
 
@@ -69,7 +70,7 @@ the backup. Keep the backup until you verify the new installation. For removal,
 stop any bridge session you started and move the installation to Trash. If you
 created a shortcut in `~/Applications`, remove it only after checking its target.
 
-### Update interface for MIDI Mapper
+### Check or approve an update from Terminal
 
 Run `update.sh` by absolute path from the installation root. The current working
 directory can be anywhere. Run checks in the background because Git contacts the
@@ -91,34 +92,42 @@ checkout's origin.
   user reopen their existing app. An app launch failure after a successful
   install is reported on stderr and the new app can be opened manually.
 
-Running `update.sh` without arguments still asks for confirmation in Terminal.
+Running `update.sh` without arguments asks for confirmation in Terminal.
+Use the CLI for updates. This build has no updater menu.
 
-## Connect Hammerspoon manually
+## Set up MIDI Mapper on a Mac
 
-Use the console-only steps below with `source/resolve-midi.lua`. Keep your private
-bridge Lua file in `mappings/` and pass its absolute path to `start`. The current
-bridge reads Lua bindings. Use Mapper's JSON as a reference when creating them.
-Grant Hammerspoon Accessibility only when you are ready for a live test on a copy
-of a timeline. Installation and updates leave your Hammerspoon configuration alone.
+1. Install Xcode Command Line Tools if `swiftc` is unavailable.
+2. Connect your MIDI controller. For the Traktor S2 Mk3, hold **left FLX** while connecting USB and look for the green pad flash. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
+3. Open the installed **MIDI Mapper.app**. For development, run `./"MIDI Mapper.command"` in the checkout.
+1. Choose your input under **Choose MIDI Device**. Click **Learn**, press a pad, then click **Save Control**. You can enter a name or keep the suggested name.
+2. In **Mappings**, click **Capture Shortcut**, press the keyboard shortcut, then click **Save Mapping**. Press the controller pad again with Mapper focused to check the preview.
+3. On a copied Resolve timeline, close any active Hammerspoon MIDI bridge. In Mapper, click **Enable Resolve Bridge…** and confirm. If macOS asks for Accessibility access, grant it to **MIDI Mapper** and enable the bridge again.
+4. Bring Resolve to the foreground and press the pad. Click **Stop Resolve Bridge** or quit Mapper to end the session.
 
-## Set up on a Mac
+Mapper sends shortcuts to the foreground Resolve process. It cannot identify the active panel or timeline. A disconnect stops the bridge and releases held keys. Reconnect the same MIDI endpoint, then enable the bridge again. This build routes one selected input at a time. Mapping files remain separate per input.
 
-1. Open a terminal in the project folder. Run `./"MIDI Mapper.command" --self-test` to build and check Mapper without opening its window.
-2. Hold the **left FLX** button while reconnecting the S2 Mk3 over USB. Look for a brief green flash on the pads. [Native Instruments instructions](https://support.native-instruments.com/support/solutions/articles/69000879412-traktor-switching-your-kontrol-s2-mk3-to-midi-mode)
-3. Run `./"MIDI Mapper.command"` to open Mapper. Choose **Start Recording**, operate one control, then stop. Label the events and choose **Save Signals** if you want to keep them locally. Some continuous controls appear as a range.
-4. Open **Console** from Hammerspoon's menu when no other MIDI bridge session is active. Run these lines separately. Substitute the absolute path to the Lua file. This leaves your existing `init.lua` intact.
+The older event recorder is available under **MIDI Mapper → Signal Recorder**. An existing verified Hammerspoon setup can still use its Lua mapping through the workflow below.
+
+## Existing Hammerspoon setup
+
+Use `source/resolve-midi.lua` from the installation and keep your private Lua
+mapping in `mappings/`. Pass its absolute path as the second argument to
+`start()`. The Lua bridge can run with MIDI Mapper closed.
+
+1. Open **Console** from Hammerspoon's menu when no other MIDI bridge session is active. Run these lines separately. Substitute the absolute path to the Lua file. These console commands leave your existing `init.lua` intact.
 
    ```lua
    resolveMidiTrial = dofile("/absolute/path/to/resolve-midi/resolve-midi.lua")
    print(hs.inspect(resolveMidiTrial.list()))
    ```
 
-5. Run `resolveMidiTrial.capture("exact source name")`. Record presses, releases and both jog directions separately. Use these Hammerspoon fields for the mapping. Run `resolveMidiTrial.stop()` when done. [Hammerspoon MIDI API](https://www.hammerspoon.org/docs/hs.midi.html)
-6. If `mapping.local.lua` is absent, create it with `cp -n mapping.example.lua mapping.local.lua`. If it already exists, create a new ignored file such as `mapping.trial.local.lua`. Pass that file's absolute path as the second argument to each `start()` call. Set `device` and add a single PLAY press binding. Leave the other binding lists empty and keep `verified = false`. Use the [setup prompt](SETUP-PROMPT.md) to turn captured events into bindings. Mapper's JSON is a reference for this step.
-7. Run `resolveMidiTrial.start("dry")`. Confirm that pressing PLAY prints one `play` action. Check that release and hold add no actions. Run `resolveMidiTrial.stop()`.
-8. Open Resolve on the **Edit** page with a disposable copy of a timeline. Click the timeline and manually verify the PLAY shortcut there. The bridge checks the active app. It cannot tell which timeline or panel has focus.
-9. Grant **Hammerspoon** access in **System Settings → Privacy & Security → Accessibility** for the live test. Confirm with `hs.accessibilityState(false)` in its console. Capture and dry tests do not require this grant. [Hammerspoon Accessibility API](https://www.hammerspoon.org/docs/hs.html#accessibilityState)
-10. Set `verified = true` for the one-action mapping. In the console run `resolveMidiTrial.start("live")`, then focus the test timeline. Verify PLAY starts and stops playback. Switch away and verify pressing PLAY has no effect on Resolve. Run `resolveMidiTrial.stop()` before returning to real work. Set `verified = false` again before adding controls.
+2. Run `resolveMidiTrial.capture("exact source name")`. Record presses, releases and both jog directions separately. Use these Hammerspoon fields for the mapping. Run `resolveMidiTrial.stop()` when done. [Hammerspoon MIDI API](https://www.hammerspoon.org/docs/hs.midi.html)
+3. If `mapping.local.lua` is absent, create it with `cp -n mapping.example.lua mapping.local.lua`. If it already exists, create a new ignored file such as `mapping.trial.local.lua`. Pass that file's absolute path as the second argument to each `start()` call. Set `device` and add a single PLAY press binding. Leave the other binding lists empty and keep `verified = false`. Use the [setup prompt](SETUP-PROMPT.md) to turn captured events into bindings. Mapper's JSON is a reference for this step.
+4. Run `resolveMidiTrial.start("dry")`. Confirm that pressing PLAY prints one `play` action. Check that release and hold add no actions. Run `resolveMidiTrial.stop()`.
+5. Open Resolve on the **Edit** page with a disposable copy of a timeline. Click the timeline and manually verify the PLAY shortcut there. The bridge checks the active app. It cannot tell which timeline or panel has focus.
+6. Grant **Hammerspoon** access in **System Settings → Privacy & Security → Accessibility** for the live test. Confirm with `hs.accessibilityState(false)` in its console. Capture and dry tests do not require this grant. [Hammerspoon Accessibility API](https://www.hammerspoon.org/docs/hs.html#accessibilityState)
+7. Set `verified = true` for the one-action mapping. In the console run `resolveMidiTrial.start("live")`, then focus the test timeline. Verify PLAY starts and stops playback. Switch away and verify pressing PLAY has no effect on Resolve. Run `resolveMidiTrial.stop()` before returning to real work. Set `verified = false` again before adding controls.
 
 For later controls, repeat dry and live checks on the copy. Jog should move the playhead by frames. Test split at the playhead and one-frame nudges with a selected clip and room on both sides. Verify all corresponding shortcuts in Resolve's **Keyboard Customization**.
 
@@ -129,3 +138,64 @@ To remove the console integration, run `resolveMidiTrial.stop(); resolveMidiTria
 The S2 Mk3 setup supplied real MIDI events for the demonstrated workflow. On macOS 26.5.2 arm64, a fresh local build passed the Mapper self-test with synthetic events. `test.lua` passed against the Lua bridge with mocked MIDI, focus and keystrokes, including menu reconnect logic. Run it with `lua test.lua` or `luajit test.lua` if installed.
 
 A clean Mac still needs an end-to-end pass through first launch, permissions, real MIDI capture and shortcut delivery on a copied timeline. Other controllers, macOS versions and physical KVM reconnect behavior are unverified here.
+
+## Jog and touch controls
+
+Choose **Note release** before learning a release. For a relative jog, learn
+each direction as a separate exact event. For an absolute jog, learn each
+direction with **Wrapped jog · increasing** or **Wrapped jog · decreasing**.
+Use the same modulus and maximum step for both directions.
+
+For the right jog, learn its note press as **Note touch · hold K**. Learn both
+relative directions with that control selected under **Rotation condition**.
+Assign each direction in **Mappings**. Touch-up, focus loss, disconnect and Stop
+release K. Returning to Resolve after focus loss requires a fresh touch-down.
+
+After building, run `open -n ".scratch/MIDI Mapper.app" --args --mapping-demo`
+for a synthetic Play press followed by touch, rotation and release. This mode
+does not open MIDI, write mappings or deliver shortcuts.
+
+### JSON contract v1
+
+The installer defaults to `~/Resolve Control` and accepts a custom root. The root
+contains `source/`, `mappings/`, `MIDI Mapper.app` and `update.sh`. Mapper resolves
+the installed bundle through symlinks, including a launcher in `~/Applications`,
+to find the installation root. The checkout launcher explicitly passes
+`~/Library/Application Support/Resolve Control Prototype/mappings/` to retain
+mappings created with the earlier prototype. Pass `--mappings-directory "/absolute/path/to/test mappings"`
+to the launcher or app to choose a different dev directory. Each `device-<uid>.json` holds one CoreMIDI endpoint's mapping. The
+Mapper stores both UID and display name and checks both before editing.
+An installed app writes to the root’s `mappings/` directory.
+
+A device file has `version`, `uid`, `device` and `controls`. Each control has a
+unique `label` plus `bytes` for its MIDI message. Include `shortcut` with `key`
+and `mods` to assign a keyboard shortcut. Mapper also records an optional macOS
+`keyCode` for direct delivery. A shortcut may have a `label`.
+A release matches either note-off or note-on with velocity zero. A touch
+control adds `release` for its note-up and uses its shortcut as a hold.
+A rotation can name that touch control under `whileHeld`. Call reset when
+the input session ends or focus changes. The same shortcut can appear on
+multiple controls. The validator rejects competing actions for one exact
+message. A wrapped jog uses address bytes, plus `wrap` with `direction` (-1
+or 1), `modulus` and `maxDelta`. The two directions share position and limits.
+The first position establishes a baseline. Steps larger than the limit
+update that baseline without firing a shortcut.
+
+`mapping-preview.lua` validates the whole directory and listens in Hammerspoon
+with `dofile(pathToPreview).start(pathToMappings)`. Keep the returned module
+and call `stop()` when done. Restart to reload files. The dry preview uses
+unique names and rejects duplicate configured names. Hammerspoon's MIDI API
+does not expose the CoreMIDI endpoint UID, so this preview cannot prove that
+a replacement with the same name is the same controller. For live JSON use Mapper, which opens the selected CoreMIDI endpoint by UID.
+
+`migrate-mapping.lua` converts a trusted, already-loaded legacy mapping table,
+with a separately chosen UID and display name. It returns a validated table
+for local JSON serialization. Use a copy of the input and keep both the Lua
+mapping and any separate Mapper signal captures. Conversion groups legacy
+bindings into named exact events, plus wrap and touch controls where present.
+The existing Lua bridge remains available for the existing verified setup.
+
+Run `./"MIDI Mapper.command" --self-test` for the native tests, plus
+`lua test.lua` and `lua test-mapping-json.lua` for the Lua paths. Native bridge
+tests use a fake key sink. Check real controller input, Accessibility and
+shortcut delivery on a copied timeline before release.

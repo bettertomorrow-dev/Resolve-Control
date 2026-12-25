@@ -6,7 +6,6 @@ repo=${RESOLVE_CONTROL_REPO:-https://github.com/bettertomorrow-dev/Resolve-Contr
 ref=main
 dry_run=false
 mode=${0:t}
-check=false
 approved=
 destination=
 repair=false
@@ -75,7 +74,7 @@ confirm() {
 
 preflight() {
   [[ "$(uname -s)" == Darwin ]] || die 'Resolve Control requires macOS.'
-  local compiler missing=0 brew_path candidate
+  local compiler missing=0
   if ! compiler=$(xcrun --find swiftc 2>/dev/null) || ! "$compiler" --version >/dev/null 2>&1; then
     print -u2 'Swift is unavailable. Run xcode-select --install and finish Apple’s installation.'
     print -u2 'https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/'
@@ -83,26 +82,6 @@ preflight() {
   fi
   if ! git --version >/dev/null 2>&1; then
     print -u2 'Git is unavailable. Install it with Apple’s Command Line Tools, then rerun the script.'
-    missing=1
-  fi
-  local hammerspoon
-  local -a candidates=( "$HOME/Applications/Hammerspoon.app" /Applications/Hammerspoon.app )
-  if [[ -n "${RESOLVE_CONTROL_HAMMERSPOON:-}" ]]; then
-    candidates=( "$RESOLVE_CONTROL_HAMMERSPOON" )
-  fi
-  for hammerspoon in "${candidates[@]}"; do
-    [[ -x "$hammerspoon/Contents/MacOS/Hammerspoon" ]] && break
-  done
-  if [[ ! -x "$hammerspoon/Contents/MacOS/Hammerspoon" ]]; then
-    print -u2 'Install Hammerspoon from https://www.hammerspoon.org/v1/ and rerun the script.'
-    brew_path=$(command -v brew || true)
-    for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
-      [[ -n "$brew_path" ]] && break
-      if [[ -x "$candidate" ]]; then brew_path=$candidate; fi
-    done
-    if [[ -n "$brew_path" ]]; then
-      print -u2 "With your existing Homebrew, you can also run: $brew_path install --cask hammerspoon"
-    fi
     missing=1
   fi
   (( missing == 0 ))
